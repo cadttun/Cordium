@@ -84,6 +84,28 @@ test('emit：监听器异常必须经由 onListenerError 上报（不得静默�
   assert.deepEqual(reported, [['demo/report', '具体原因']], '必须带事件名与原始错误上报');
 });
 
+test('emit：没有宿主覆盖 onListenerError（独立使用 MessageChannel）⇒ 默认打到 console.error，带事件名与原始错误', (t) => {
+  const channel = new MessageChannel();
+  const printed = t.mock.method(console, 'error', () => {});
+  const boom = new Error('具体原因');
+  channel.subscribe('demo/default-report', () => { throw boom; });
+  channel.emit('demo/default-report');
+  assert.equal(printed.mock.callCount(), 1, '默认上报不得静默吞掉');
+  const [line, err] = printed.mock.calls[0].arguments;
+  assert.match(line, /demo\/default-report/);
+  assert.equal(err, boom, '原始错误对象原样交出（栈不丢）');
+});
+
+test('★ emit：onListenerError 自己抛错 ⇒ 不得级联放大（emit 不抛，其余监听器照常收到）', () => {
+  const channel = new MessageChannel();
+  const seen = [];
+  channel.onListenerError = () => { throw new Error('上报器也坏了'); };
+  channel.subscribe('demo/broken-reporter', () => { throw new Error('监听器炸了'); });
+  channel.subscribe('demo/broken-reporter', () => seen.push('still-ran'));
+  assert.doesNotThrow(() => channel.emit('demo/broken-reporter'), '上报失败不得把监听器的错误变成发布方的错误');
+  assert.deepEqual(seen, ['still-ran']);
+});
+
 test('★ emit：遍历用快照 —— 发布过程中退订不得导致漏发或重发', () => {
   const channel = new MessageChannel();
   const seen = [];
@@ -310,6 +332,10 @@ test('declareScope：防环 + 幂等（bindScopeParent 别名已删除）', () =
   );
   assert.throws(() => channel.declareScope('x', 'x'), hasCode('scope_cycle'));
   assert.throws(() => channel.declareScope('', 'p'), hasCode('invalid_argument'));
+  // ensureScope 同一条入口校验（它是公开方法，且空键若放行会以 '' 为键入表、计数）
+  assert.throws(() => channel.ensureScope('', 'p'), hasCode('invalid_argument'));
+  assert.throws(() => channel.ensureScope(null), hasCode('invalid_argument'));
+  assert.equal(channel.scopeParentOf(''), undefined, '被拒的空键不得留下记录');
   // 顶层键也必须入表：parent 传 null 是合法声明（不是"没有关系"）
   const ch2 = new MessageChannel();
   ch2.declareScope('top', null);

@@ -18,8 +18,8 @@
     "node": ">=22.13.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.4",
-    "oxlint": "1.86.0",
+    "@types/node": "^26.6.5",
+    "oxlint": "1.90.0",
     "typescript": "7.0.2"
   },
   "scripts": {

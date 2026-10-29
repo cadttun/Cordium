@@ -2,9 +2,35 @@
  * @file packages/kernel/src/host.mjs
  * @description 通用微内核宿主运行时 (CordiumHost) - 零业务逻辑
  *
- * 类内按「// ════ 区块名 ════」分段（按职责，不按公开 / 私有）：内部状态 → 构造 → 审计日志 → 宿主声明 →
- * 插件表 → 生命周期 → 插件 ctx → 服务提供 → 服务取用 → 通知 → 动作 / UI → 诊断。
- * 已抽出的独立职责：action-registry / ui-registry / scope-tree / service-handle / host-util（见各文件头）。
+ * 类内按「// ════ 区块名 ════」分段（按职责，不按公开 / 私有）。已抽出的独立职责：
+ * action-registry / ui-registry / scope-tree / service-handle / host-util /
+ * dependency-graph / service-resolution / diagnostics-projection（见各文件头）。
+ *
+ * ── 导航（区块 → 方法，与源码顺序一致；搜区块名即可跳过去）──────────────
+ * 由 `host-notes.test.mjs` 对照源码校验：区块或方法增删、挪动而这里没跟上 ⇒ 红。
+ *   · 内部状态与只读属性 — hostVersion booted maxLogSize maxErrorLogSize maxManifestDiagnostics
+ *       defaultActionTimeoutMs lifecycleTimeoutMs maxInFlightActions events
+ *   · 构造 — constructor
+ *   · 审计日志 / manifest 诊断 — log #enqueueLog #drainLogQueue #deliverLog #logSinkFailed #logFailure
+ *       recordManifestDiagnostic
+ *   · 宿主声明：服务契约 / 权限词表 — declareServiceContract declarePermissions declareUIContributionTypes
+ *       #assertPermissionDeclared declareServiceContracts
+ *   · 插件表：注册 / 拓扑 — registerPlugin #snapshotAuthority #assertNoNewCycle #nextRoundStart #swapPlugin
+ *       replacePlugin #resolveTopologicalOrder #unresolvedDependencies #dependencyGraph
+ *   · 生命周期：boot / 激活 / 停用 / 移除 — #hasReadyDependency #activateReadyDependencies boot #setBooted
+ *       #serializeLifecycle #queuedLifecycleHint activatePlugin #assertDependenciesActive #dependentsOf
+ *       #stopDependents #resumeCascaded #activatePluginNow deactivatePlugin #deactivatePluginNow unregisterPlugin
+ *   · 插件 ctx（插件能拿到的全部能力都从这里出） — #buildPluginCtx
+ *   · 服务：提供 / 撤销 — #registerService #unregisterService #releaseRegistration
+ *   · 服务：取用 / 解析 / 鉴权 — getService #getService getInternalService #resolveProvider #assertServiceAccess
+ *   · 通知：订阅 / 服务变更 — #subscribeForPlugin #watchPluginStateForPlugin #setState #announcePresence
+ *       #touchRegistry #watchServiceForPlugin
+ *   · 动作 / UI 贡献（委托 ActionRegistry / UIRegistry） — #registerAction dispatchAction dispatchActionAsHost
+ *       #activateAllReady #registerUIContribution #unregisterUIContribution getUIContributions
+ *   · 诊断快照 — watchRegistry getDiagnostics
+ *
+ * 篇幅较长的内部说明（设计理由、踩过的坑、实测记录）在同目录的 `host.notes.md`，
+ * 源码原处留首句和 `详见 host.notes.md §N`；公开 API 的 JSDoc 与 typedef 仍在本文件（它们会进 `.d.mts`）。
  */
 export type PluginContext = {
     pluginId: string;

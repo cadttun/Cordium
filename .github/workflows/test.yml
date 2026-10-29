@@ -62,14 +62,15 @@ jobs:
       # ★ 只扫 src，不扫 test：test 里 `new Array(1_000_000)` 是**故意**造大数组（测预算上限），
       #   报出来的 no-new-array 是噪音。**src 当前零告警** —— 这条基线是有意的：
       #   从零开始，以后新冒出来的每一条都值得看一眼；一上来就带一堆已知噪音等于没有门禁。
-      #   ★ 用 `packages/*/src`（不加引号，由 ubuntu 的 bash 展开），不显式列目录 —— 实测（oxlint 1.86.0）：
+      #   ★ 用 `packages/*/src`（不加引号，由 ubuntu 的 bash 展开），不显式列目录 —— 实测（oxlint 1.86.0，1.90.0 复测同样成立）：
       #     · 显式列两个目录时，其中一个被改名 / 删掉 ⇒ oxlint 只扫剩下那个、**退出 0（静默变绿）**；
       #       新增第三个包 ⇒ 根本不在检查范围里，同样静默。
       #     · glob 自动覆盖新包；一个都匹配不到时 bash 原样传字面量 ⇒ oxlint "No files found" ⇒ 退出 1。
       #   ⚠️ 不要给它加引号（oxlint 自己不展开 glob ⇒ No files found），也不要把这一步挪到 Windows 上跑。
       #   ★ `import/no-cycle`：模块间不得成环（跨包经 `@cordium/kernel/internal` 的边也算）。实测造一个环即退出 1。
       #   ★ `--ignore-scripts`：与本文件顶部的供应链口径对齐。**但对这条链要说实话 —— 它今天拦不到任何东西**：
-      #     实测 `npm view oxlint@1.86.0 scripts` 与其平台 binding 的 scripts **均为空**（无 install 脚本）。
+      #     实测 `npm view oxlint@1.90.0 scripts` 与其平台 binding 的 scripts **均为空**（无 install 脚本；1.86.0 时同样为空）。
+      #     ⇒ 每次升 oxlint 都要重跑这条 `npm view`，有脚本出现就先看清楚再升。
       #     ★ 加固后它的意义变了：oxlint 现在**在 lockfile 里**（integrity 已钉），
       #     `npm ci --ignore-scripts` 装它时不执行任何生命周期脚本 —— 两道一起才成立。
       - run: npm ci --ignore-scripts

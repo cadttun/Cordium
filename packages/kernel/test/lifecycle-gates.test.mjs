@@ -129,6 +129,59 @@ test('scope 的资源集合交付的是【快照】—— 对返回的集合动�
   assert.equal(scope.services.size, before, '★ 对快照 clear() 不得掏空内部集合');
 });
 
+test('★ disposers / uiContributions 同样只交快照：插件 clear() 掏不空清理链，disposers 里也拿不到函数本身', async () => {
+  // 判别性：把 `get disposers()` 改成直接返回内部 Set，此前只有类型门禁会红，没有一条行为测试拦得住。
+  const host = makeHost();
+  let scope = null;
+  let cleaned = false;
+  host.registerPlugin(
+    { id: 'plugin.a', version: '1.0.0', apiVersion: '1.0.0' },
+    {
+      activate(ctx) {
+        scope = ctx.scope;
+        ctx.scope.addDisposer(() => { cleaned = true; });
+        ctx.registerUIContribution({ id: 'panel.a' });
+      }
+    }
+  );
+  await host.boot();
+
+  const disposers = scope.disposers;
+  assert.ok(disposers.size >= 1);
+  assert.ok([...disposers].every(d => typeof d !== 'function'), '★ 交出的是占位，不是可调用的清理闭包');
+  const disposersBefore = disposers.size;
+  disposers.clear();
+  assert.equal(scope.disposers.size, disposersBefore, '★ 对快照 clear() 后再读，内部清理链仍在');
+
+  assert.ok(scope.uiContributions instanceof Set);
+  const uiBefore = scope.uiContributions.size;
+  assert.ok(uiBefore >= 1, '正向对照：UI 贡献确已登记到 scope');
+  scope.uiContributions.clear();
+  assert.equal(scope.uiContributions.size, uiBefore, '★ 对快照 clear() 不得掏空内部集合');
+
+  await host.deactivatePlugin('plugin.a');
+  assert.ok(cleaned, '★ 插件 clear() 过快照，停用时清理回调照样执行');
+  assert.equal(uiItem(host, 'panel.a'), undefined, 'UI 贡献照样随停用摘除');
+});
+
+test('addDisposer 返回的移除函数：移除后停用不再调用它，其余回调照常执行', async () => {
+  const host = makeHost();
+  const ran = [];
+  host.registerPlugin(
+    { id: 'plugin.a', version: '1.0.0', apiVersion: '1.0.0' },
+    {
+      activate(ctx) {
+        ctx.scope.addDisposer(() => ran.push('kept'));
+        const remove = ctx.scope.addDisposer(() => ran.push('removed'));
+        remove();
+      }
+    }
+  );
+  await host.boot();
+  await host.deactivatePlugin('plugin.a');
+  assert.deepEqual(ran, ['kept']);
+});
+
 // ═══════════════ ② 已停用的 ctx 不得再登记 ═══════════════
 
 test('★ 已停用的 ctx 调 provideService 必须被拒（否则服务名被幽灵永久占死）', async () => {

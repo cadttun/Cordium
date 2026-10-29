@@ -569,3 +569,55 @@ test('★ 一条释放回调抛错 ⇒ 其余释放照常走完、dispose 不 re
     '两处抛错都要上报，不是被吞掉');
   assert.equal(scope.active, false, 'dispose 走完 ⇒ 已停活');
 });
+
+test('独立使用 EffectScope（没有宿主注入 onDisposeError）⇒ 清理回调抛错退回 console.error，且不阻断其余回调', async (t) => {
+  const printed = t.mock.method(console, 'error', () => {});
+  const scope = new EffectScope('plugin.solo');
+  const boom = new Error('dispose boom');
+  let laterRan = false;
+  scope.addDisposer(() => { laterRan = true; });   // 逆序执行 ⇒ 在抛错的那个之后
+  scope.addDisposer(() => { throw boom; });
+
+  await scope.dispose();
+
+  assert.ok(laterRan, '抛错的回调之后的回调照样执行');
+  assert.equal(printed.mock.callCount(), 1, '没有宿主时不得静默吞掉');
+  const [line, err] = printed.mock.calls[0].arguments;
+  assert.match(line, /plugin\.solo/, '要带属主，否则不知道是谁的清理失败');
+  assert.equal(err, boom, '原始错误对象原样交出（栈不丢）');
+});
+
+test('★ 预算已耗尽后「只调用不等」的清理回调：它异步 reject 也必须进错误上报（不得成为未处理的 rejection）', async (t) => {
+  const reported = [];
+  const scope = new EffectScope('plugin.late-reject', {
+    onDisposeError: (ownerId, err) => reported.push(`${ownerId}|${err.message}`)
+  });
+  // 逆序执行：先跑挂起的（耗尽预算），再跑会异步 reject 的（预算已尽 ⇒ 只调用不等）
+  scope.addDisposer(async () => { await Promise.resolve(); throw new Error('late boom'); });
+  scope.addDisposer(() => new Promise(() => {}));
+  // 时钟每读一次晚 100ms ⇒ 第一个回调之后剩余预算必为负（计时器走自己的时钟，不受影响）
+  const realNow = Date.now;
+  let reads = 0;
+  const clock = t.mock.method(Date, 'now', () => realNow() + 100 * reads++);
+  await scope.dispose(null, { timeoutMs: 20 });
+  clock.mock.restore();
+  await new Promise(setImmediate);   // 让「只调用不等」的那个回调把 reject 交出来
+  assert.deepEqual(reported, [
+    'plugin.late-reject|Dispose hook of plugin \'plugin.late-reject\' did not finish within the 20ms lifecycle budget (it may still be running)',
+    'plugin.late-reject|late boom'
+  ]);
+});
+
+test('★ onDisposeError 自己抛错 ⇒ 不得中断清理（dispose 不 reject，其余回调照常执行）', async () => {
+  const scope = new EffectScope('plugin.broken-reporter', {
+    onDisposeError: () => { throw new Error('上报器也坏了'); }
+  });
+  let laterRan = false;
+  scope.addDisposer(() => { laterRan = true; });
+  scope.addDisposer(() => { throw new Error('dispose boom'); });
+
+  await scope.dispose();
+
+  assert.ok(laterRan, '上报失败不得短路其后的清理');
+  assert.equal(scope.active, false);
+});
