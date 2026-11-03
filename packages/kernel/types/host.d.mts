@@ -448,10 +448,7 @@ export declare class CordiumHost {
             state: string;
             error: string | null;
             activationMs: number;
-            unresolvedDependencies: {
-                id: string;
-                reason: string;
-            }[];
+            unresolvedDependencies: import('./dependency-graph.mjs').UnresolvedEntry[];
             counters: import('./diagnostics-projection.mjs').PluginCounters;
         }>;
         services: {

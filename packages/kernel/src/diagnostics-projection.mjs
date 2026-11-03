@@ -59,8 +59,8 @@ export function freshCounters(since = Date.now()) {
  *
  * @param {string} id 记录的 id（它是 Map 的键，**不在记录里**）
  * @param {{ manifest: any, state: string, error?: unknown, activationMs: number, counters: PluginCounters }} record
- * @param {(id: string, manifest: any) => { id: string, reason: string }[]} unresolvedOf
- * @returns {import('./types.mjs').PluginManifest & { state: string, error: string | null, activationMs: number, unresolvedDependencies: { id: string, reason: string }[], counters: PluginCounters }}
+ * @param {(id: string, manifest: any) => import('./dependency-graph.mjs').UnresolvedEntry[]} unresolvedOf
+ * @returns {import('./types.mjs').PluginManifest & { state: string, error: string | null, activationMs: number, unresolvedDependencies: import('./dependency-graph.mjs').UnresolvedEntry[], counters: PluginCounters }}
  */
 export function pluginSnapshot(id, record, unresolvedOf) {
   return {

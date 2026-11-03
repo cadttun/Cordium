@@ -2353,7 +2353,7 @@ export class CordiumHost {
       // 详见 host.notes.md §66。
       plugins: /** @type {Array<import('./types.mjs').PluginManifest & {
         state: string, error: string | null, activationMs: number,
-        unresolvedDependencies: { id: string, reason: string }[],
+        unresolvedDependencies: import('./dependency-graph.mjs').UnresolvedEntry[],
         counters: import('./diagnostics-projection.mjs').PluginCounters
       }>} */ (
         Array.from(this.#plugins.entries()).map(([id, p]) =>
