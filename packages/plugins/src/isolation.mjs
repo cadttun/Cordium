@@ -409,7 +409,7 @@ export function startIsolated(module, exportName = 'default', args = [], options
   reserve(bytes, pluginId);
   /** @type {{channel: any, kill: any} | null} 已起的环境（取消时要真的收掉它） */
   let running = null;
-  /** @type {null | ((why: string) => void)} 唤醒「运行中被取消」的等待者 */
+  /** @type {null | ((why: string) => boolean)} 唤醒「运行中被取消」的等待者 */
   let abortRunning = null;
   let settled = false;
   let cancelled = false;
@@ -438,10 +438,10 @@ export function startIsolated(module, exportName = 'default', args = [], options
         return true;
       }
       if (abortRunning) {
-        cancelled = true;
+        const aborted = abortRunning(why);
         settled = true;
-        abortRunning(why);
-        return true;
+        if (aborted) cancelled = true;
+        return aborted;
       }
       cancelled = true;
       cancelReason = why;
@@ -463,7 +463,7 @@ export function startIsolated(module, exportName = 'default', args = [], options
         return await awaitReply(running, { mode, timeoutMs, pluginId, nonce }, (fire) => {
           // ★ 一次性：触发后立刻摘掉，否则**重复取消**会一直返回 true
           //   （对被取消过的调用谎称「我又取消了一次」）。实测会红。
-          abortRunning = (why) => { abortRunning = null; fire(why); };
+          abortRunning = (why) => { abortRunning = null; return fire(why); };
         });
       } finally {
         // ★★ 必须清空 —— 否则调用结束后 `cancel()` 仍会命中上一轮的 abort 出口，
@@ -517,16 +517,23 @@ async function awaitReply({ channel, kill }, { mode, timeoutMs, pluginId, nonce 
   let onMessage = null;
   try {
     return await new Promise((resolve, reject) => {
+      let done = false;
+      const settle = (fn, value) => {
+        if (done) return false;
+        done = true;
+        fn(value);
+        return true;
+      };
       timer = setTimeout(() => {
-        reject(new CordiumError(ErrorCode.CALL_TIMEOUT,
+        settle(reject, new CordiumError(ErrorCode.CALL_TIMEOUT,
           `Plugin '${pluginId}' isolated call timed out after ${timeoutMs}ms (${mode} terminated)`, { pluginId }));
       }, timeoutMs);
       // ★ 取消出口：与超时**共用** finally 的清理（清 timer / 摘监听 / kill）。
-      //   `settled` 防重复拒绝 —— 取消与真回包可能同时到达（竞态），
-      //   先到的那方赢，后到的必须被丢弃而不是当成协议错误。
+      //   `done` 防重复结算 —— 取消与真回包可能同时到达（竞态），
+      //   且回包后 `await kill()` 期间取消必须返回 false，不能谎报取消成功。
       if (onAbort) onAbort((why) => {
         const suffix = why ? `; ${why}` : '';
-        reject(new CordiumError(ErrorCode.CALL_CANCELLED,
+        return settle(reject, new CordiumError(ErrorCode.CALL_CANCELLED,
           `Plugin '${pluginId}' isolated call cancelled (${mode} terminated${suffix})`, { pluginId }));
       });
       // ★ 用 on + 手动摘除，不用 once：隔离内代码自己发的（无 / 错 nonce）消息可能先到，
@@ -534,7 +541,7 @@ async function awaitReply({ channel, kill }, { mode, timeoutMs, pluginId, nonce 
       onMessage = (msg) => {
         if (msg?.nonce !== nonce) return;
         channel.off('message', onMessage);
-        if (msg?.ok) return resolve(msg.value);
+        if (msg?.ok) { settle(resolve, msg.value); return; }
         // ★ 隔离端回来的栈指向插件文件：报文里带上源头位置，cause.stack 保留全栈（跨进程也能定位到行）
         // ★★ 【本条路径】（隔离端回了一条失败报文）的 `cause` 是【wire DTO】不是活体 Error：
         //   `{ ok, name, code, message, stack }`，每个字段都是隔离端 `field()` 强制过的**原始字符串**
@@ -558,14 +565,14 @@ async function awaitReply({ channel, kill }, { mode, timeoutMs, pluginId, nonce 
           stack: typeof msg?.stack === 'string' ? msg.stack.slice(0, 4096) : null
         };
         const at = firstFrame(cleanCause.stack);
-        reject(new CordiumError(ErrorCode.ISOLATED_CALL_FAILED,
+        settle(reject, new CordiumError(ErrorCode.ISOLATED_CALL_FAILED,
           `Plugin '${pluginId}' isolated call failed: ${cleanCause.name}${cleanCause.code ? ` [${cleanCause.code}]` : ''}: ${cleanCause.message}${at ? ` (at ${at})` : ''}`,
           { pluginId, cause: cleanCause }));
       };
       channel.on('message', onMessage);
-      channel.once('error', err => reject(new CordiumError(ErrorCode.ISOLATED_CALL_FAILED,
+      channel.once('error', err => settle(reject, new CordiumError(ErrorCode.ISOLATED_CALL_FAILED,
         `Plugin '${pluginId}' isolated ${mode} crashed: ${describeError(err)}`, { pluginId, cause: err })));
-      channel.once('exit', code => reject(new CordiumError(ErrorCode.ISOLATED_CALL_FAILED,
+      channel.once('exit', code => settle(reject, new CordiumError(ErrorCode.ISOLATED_CALL_FAILED,
         `Plugin '${pluginId}' isolated ${mode} exited (code ${code}) without a result`, { pluginId })));
     });
   } finally {

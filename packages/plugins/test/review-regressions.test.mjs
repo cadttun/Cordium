@@ -29,6 +29,25 @@ test('★ startIsolated 空闲池同步取消生效；运行期取消保留自�
   await assert.rejects(running.promise, hasCode('call_cancelled', /CUSTOM_CANCEL_REASON/));
 });
 
+test('★ startIsolated 在回包后 await kill() 窗口内 cancel() 不得谎报 true', async () => {
+  for (let i = 0; i < 15; i++) {
+    const op = startIsolated(TARGET, 'add', [1, 2], { mode: 'worker', timeoutMs: 3000 });
+    await new Promise(r => setTimeout(r, 15 + i * 3));
+    const cancelled = op.cancel('race');
+    const res = await op.promise.then(
+      v => ({ ok: true, v }),
+      e => ({ ok: false, code: e.code })
+    );
+    if (cancelled) {
+      assert.equal(res.ok, false, 'cancel() 返回 true 时 promise 不得兑现成功值');
+      assert.equal(res.code, 'call_cancelled');
+    } else {
+      assert.equal(res.ok, true);
+      assert.equal(res.v, 3);
+    }
+  }
+});
+
 test('★ startIsolated 的 cause 仅保留清洗后 DTO，不暴露 nonce 或伪造字段', async () => {
   const modUrl = 'data:text/javascript,' + encodeURIComponent(`
     import { parentPort, workerData } from 'node:worker_threads';

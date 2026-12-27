@@ -742,7 +742,7 @@ export class CordiumHost {
     if (options.access !== undefined && options.access !== null && !isValidServiceAccess(options.access)) {
       throw new CordiumError(ErrorCode.INVALID_CONTRACT,
         `Service Violation: contract '${serviceName}' declares unknown access level `
-        + `'${String(options.access)}' (expected one of: ${SERVICE_ACCESS_VALUES.join(', ')})`
+        + `'${describeValue(options.access)}' (expected one of: ${SERVICE_ACCESS_VALUES.join(', ')})`
       );
     }
     // ★ optionalProvider 类型门（写表之前）—— 此前零校验：非字符串或拼错的插件 id 会**静默落表**
@@ -1179,7 +1179,7 @@ export class CordiumHost {
           }
           const beforeReady = rec.state;
           this.#setState(rec, LifecycleState.READY);
-          if (beforeReady !== LifecycleState.READY) readied.push([id, rec]);
+          if (beforeReady !== LifecycleState.READY) readied.push([id, rec, beforeReady]);
           deferred.add(id);
           this.log('info', `Plugin '${id}' is ready (lazy: waiting to be triggered)`);
           continue;
@@ -1208,9 +1208,9 @@ export class CordiumHost {
           this.#logFailure('warn', `Rollback of plugin '${id}' failed`, rollbackError, id);
         }
       }
-      for (const [id, rec] of readied.reverse()) {
+      for (const [id, rec, priorState] of readied.reverse()) {
         if (this.#plugins.get(id) === rec && rec.state === LifecycleState.READY) {
-          this.#setState(rec, LifecycleState.DISCOVERED);
+          this.#setState(rec, priorState);
         }
       }
       this.#setBooted(false);

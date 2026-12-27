@@ -108,6 +108,24 @@ test('★ boot 失败回滚时，本次新置为 ready 的懒插件退回 discov
   await assert.rejects(() => host.dispatchActionAsHost('hi'), hasCode('action_not_found'));
 });
 
+test('★ boot 失败回滚时，此前为 failed 的懒插件恢复为 failed 而非 discovered', async () => {
+  const host = new CordiumHost();
+  let failLazy = true;
+  host.registerPlugin({ id: 'p.lazy', version: '1.0.0', apiVersion: '1.0.0', activation: 'lazy' }, {
+    activate() { if (failLazy) throw new Error('lazy boom'); }
+  });
+  await assert.rejects(() => host.activatePlugin('p.lazy'));
+  assert.equal(host.getDiagnostics().plugins.find(p => p.id === 'p.lazy').state, LifecycleState.FAILED);
+
+  failLazy = false;
+  host.registerPlugin({ id: 'p.bad', version: '1.0.0', apiVersion: '1.0.0' }, {
+    activate() { throw new Error('boot boom'); }
+  });
+  await assert.rejects(() => host.boot());
+  assert.equal(host.booted, false);
+  assert.equal(host.getDiagnostics().plugins.find(p => p.id === 'p.lazy').state, LifecycleState.FAILED);
+});
+
 test('★ 懒依赖成功激活且登记动作时，即使依赖方懒插件激活失败，首次 dispatchAction 仍能命中', async () => {
   const host = new CordiumHost();
   host.registerPlugin({ id: 'p.b', version: '1.0.0', apiVersion: '1.0.0', activation: 'lazy', dependencies: { 'p.a': '^1.0.0' } }, {
@@ -181,6 +199,10 @@ test('★ declareServiceContract 重复声明不泄漏权限；非法 requiredPe
       hasCode('invalid_permission')
     );
   }
+  assert.throws(
+    () => host.declareServiceContract('svc.nullproto', { access: Object.create(null) }),
+    hasCode('invalid_contract')
+  );
 });
 
 test('★ ctx.once 订阅期拒非函数；ctx.on 选项拒未知键与抛错 getter', async () => {

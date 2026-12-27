@@ -31,15 +31,15 @@
 - 大数字预发布标识符改用 BigInt 精确比较，避免不同版本被判为相等，导致依赖范围误放行或目录索引允许降级。
 - 冻结宿主持有的 scope 外壳，禁止通过重新定义 `active` 或覆盖清理方法绕过停用；内部私有状态与资源回收照常工作。
 - 复用同名派生上下文，避免反复调用 `ctx.scoped('parent').scoped('child')` 时持续积累子作用域的引用计数和释放回调。
-- `startIsolated` 在空闲池及出队微任务窗口内调用 `cancel(reason)` 现在能真正阻止环境启动并返回 `true`；运行期取消保留自定义 `reason`；`Worker` 显式传 `execArgv: []` 避免继承宿主的 `--input-type=module` 等启动参数；`process` 档 `fork()` 同步抛错统一转为 `isolated_call_failed`；`reachableBuffers` 加上节点上限；隔离失败的 `err.cause` 只保留清洗后的 DTO 字段（移除 `nonce` 与额外字段）。
+- `startIsolated` 在空闲池及出队微任务窗口内调用 `cancel(reason)` 现在能真正阻止环境启动并返回 `true`；运行期取消保留自定义 `reason`；收到回包后、`await kill()` 结束前调用 `cancel()` 不再谎报 `true`；`Worker` 显式传 `execArgv: []` 避免继承宿主的 `--input-type=module` 等启动参数；`process` 档 `fork()` 同步抛错统一转为 `isolated_call_failed`；`reachableBuffers` 加上节点上限；隔离失败的 `err.cause` 只保留清洗后的 DTO 字段（移除 `nonce` 与额外字段）。
 - `wrapServiceHandle` 为函数服务补上 `apply` / `construct` 陷阱（停用后拒绝调用，抛错与 Promise 拒绝统一套 `service_failed`）；访问器描述符的 `set` 改为只读拒绝；访问器 getter 抛错统一套 `service_failed`。
 - `measureValue` 补齐对对象键名长度、`Error`（`message` / `stack` / `cause` / `errors`）、`RegExp` 与 `Blob` 的计量，防止绕过日志与隔离在途字节预算。
 - `host.log('error', …)` 抓栈改为使用已字符串化的 `entry.message`，不再因 `Symbol` 或无原型对象抛裸 `TypeError` 并导致 `seq` 断号。
 - `loadPlugins` 回滚改为直接读取宿主内已注册插件的归一化依赖表，避免带空白依赖键的清单回滚残留或被失败条目的抛错 getter 中断；重复非字符串 `manifest.id` 不再抛裸 `TypeError`。
-- `boot()` 失败回滚时把本次新置为 `ready` 的懒插件退回 `discovered`；`#activateAllReady` 正确统计传递激活的懒依赖，避免首次 `dispatchAction` 误报 `action_not_found`。
+- `boot()` 失败回滚时把本次新置为 `ready` 的懒插件恢复为置 `ready` 之前的原状态（如 `discovered` 或 `failed`）；`#activateAllReady` 正确统计传递激活的懒依赖，避免首次 `dispatchAction` 误报 `action_not_found`。
 - `unregisterPlugin` 广播的 `from` 改为删除前的真实状态，不再对 `discovered` / `failed` 固定上报 `disabled`。
 - `replacePlugin` 的环检测纳入版本满足的 `optionalDependencies`，并在生命周期队列任务体内复验以挡住并发替换成环；`dependencyGraph` 与拓扑排序一致跳过 `disabledByUser`，避免诊断对活跃依赖方误报 `not_running`。
-- `declareServiceContract` 在幂等短路之后才把 `requiredPermission` 写入词表，并对显式传入的非字符串、空串或非法格式权限名直接抛 `invalid_permission`。
+- `declareServiceContract` 在幂等短路之后才把 `requiredPermission` 写入词表，并对显式传入的非字符串、空串或非法格式权限名直接抛 `invalid_permission`；`access` 非法值改用 `describeValue` 格式化，传入无原型对象不再抛裸 `TypeError`。
 - `ctx.once` 在订阅期校验 `listener` 为函数；`ctx.on` / `ctx.once` 的选项经 `readOptions` 校验（拒未知键与抛错 getter，同时仍强制覆盖 `global` / `scopeLabel` / `owner`）。
 - `copyDeepFrozen` 改用 `Object.defineProperty` 写键，保留 `ctx.manifest.optionalDependencies` 中的 `'__proto__'` 自有键。
 - `getService` 在解析提供者之前先检查调用方状态与 `internal` 契约，避免向未注册调用方或插件暴露 `no_provider`。
