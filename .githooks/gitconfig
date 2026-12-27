@@ -11,9 +11,9 @@
 # ⚠️ 为什么不让它自动生效：git 永远不允许仓库自带配置自动执行命令 ——
 #    那等于让克隆者远程执行任意代码。这一步必须由人显式开启，是 git 的有意设计。
 #
-# pre-push 只跑测试（`npm test` 里已含边界门禁：禁止具体服务名）。
+# pre-push 只跑测试（经 `--hook` 隔断 git 追加的 `<remote> <url>` 参数）。
 # lint 与打包检查交给 CI（本地跑 npx oxlint 每次都要下载，pre-push 太慢，不值）。
 
 [hook "tests"]
 	event = pre-push
-	command = npm test
+	command = node scripts/run-tests.mjs --hook

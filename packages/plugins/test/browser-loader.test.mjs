@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { CordiumHost } from '@cordium/kernel';
-import { toModuleHref, normalizeAllowedProtocols } from '../src/module-href.browser.mjs';
+import { toModuleHref, validateAllowedProtocols } from '../src/module-href.browser.mjs';
 import { locateSyntaxError } from '../src/syntax-location.browser.mjs';
 import { loadPlugins } from '../src/loader.mjs';
 import { hasCode } from './fixtures/errors.mjs';
@@ -40,9 +40,9 @@ test('★ 浏览器版 toModuleHref 仅放行网页协议与安全页面来源�
     toModuleHref('app-embed://localhost/p.mjs', 'probe', { allowedProtocols: ['app-embed:'] }),
     'app-embed://localhost/p.mjs'
   );
-  assert.deepEqual(normalizeAllowedProtocols(undefined, 'probe'), []);
+  assert.deepEqual(validateAllowedProtocols(undefined, 'probe'), []);
   for (const badList of ['app:', ['file:'], ['javascript:'], ['bad scheme'], [123]]) {
-    assert.throws(() => normalizeAllowedProtocols(badList, 'probe'), hasCode('invalid_argument'));
+    assert.throws(() => validateAllowedProtocols(badList, 'probe'), hasCode('invalid_argument'));
   }
 });
 
@@ -95,6 +95,7 @@ test('★ --conditions=browser 下 @cordium/plugins/loader 走浏览器实现并
     await loadPlugins(host, [{ module: 'custom-app://local/b.mjs' }], { importModule, allowedProtocols: ['custom-app:'] });
     await assert.rejects(loadPlugins(host, [{ module: '/abs/path.mjs' }], { importModule }), err => err.code === 'invalid_argument');
     await assert.rejects(loadPlugins(host, [{ module: 'file:///a.mjs' }], { importModule }), err => err.code === 'invalid_argument');
+    await assert.rejects(loadPlugins(host, [], { allowedProtocols: ['file:'] }), err => err.code === 'invalid_argument');
     console.log(JSON.stringify(loaded));
   `;
   const { stdout } = await execFileAsync(process.execPath, ['--conditions=browser', '--input-type=module', '-e', script], {

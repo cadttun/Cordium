@@ -198,6 +198,7 @@
       "export declare class CordiumError extends Error {",
       "code: string;",
       "pluginId: string;",
+      "static [Symbol.hasInstance](value: unknown): boolean;",
       "constructor(code: string, message: string, { cause, pluginId }?: {",
       "cause?: unknown;",
       "pluginId?: string | null;",

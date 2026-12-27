@@ -18,6 +18,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `CordiumError` 写入不可枚举品牌标记并自定义 `Symbol.hasInstance`（仍要求 `value instanceof Error` 并保留子类语义），避免同一进程因路径大小写或软链差异加载多份模块时 `instanceof CordiumError` 误判。
+- `scripts/run-tests.mjs` 规范化仓库根路径（`fs.realpathSync.native`）并新增 `--hook` 参数模式（普通调用仅透传 `-` 开头的 flag），避免 Windows 盘符大小写差异与 `pre-push` 钩子透传的远端位置参数干扰 `node --test`。
+- 抽离零 `node:*` 依赖的内部模块 `packages/plugins/src/protocol-allowlist.mjs` 供 Node / 浏览器两端共用，去除 `module-href.mjs` 与 `module-href.browser.mjs` 中的重复实现，并消除 `types/entry.d.mts` 中对 `#module-href` 的子路径导入残留。
+
 ## [0.8.0] - 2026-12-27
 
 > 相对 `0.7.0`：**纯新增**（原型方法 +1：`host.getPluginState`；`@cordium/plugins` 新增 `"browser"` 条件内部导入映射与 `loadPlugins` 可选 `allowedProtocols` 选项），**删除 0、破坏性变更 0** ⇒ 按 SemVer 升 `minor`。

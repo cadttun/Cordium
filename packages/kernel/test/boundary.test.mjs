@@ -214,7 +214,7 @@ test('★ plugins 包的 imports 条件映射目标存在、default 居末，且
       }
     }
   }
-  const browserFiles = ['loader.mjs', 'entry.mjs', 'module-href.browser.mjs', 'syntax-location.browser.mjs'];
+  const browserFiles = ['loader.mjs', 'entry.mjs', 'module-href.browser.mjs', 'syntax-location.browser.mjs', 'protocol-allowlist.mjs'];
   for (const name of browserFiles) {
     const text = fs.readFileSync(path.join(ROOT, PLUGINS_SRC, name), 'utf8');
     for (const spec of specifiers(text)) {

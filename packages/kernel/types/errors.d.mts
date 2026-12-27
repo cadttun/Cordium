@@ -85,6 +85,13 @@ export declare class CordiumError extends Error {
     code: string;
     pluginId: string;
     /**
+     * 兼容同一进程因路径大小写或软链差异加载出多份 `errors.mjs` 时的 `instanceof CordiumError`。
+     * 仍要求 `value instanceof Error`，避免普通对象通过伪造 symbol 冒充错误实例；子类沿用标准判定。
+     * @param {unknown} value
+     * @returns {boolean}
+     */
+    static [Symbol.hasInstance](value: unknown): boolean;
+    /**
      * @param {string} code ErrorCode 中的一个值
      * @param {string} message 给人看的细节（不是契约）
      * @param {{ cause?: unknown, pluginId?: string | null }} [options]

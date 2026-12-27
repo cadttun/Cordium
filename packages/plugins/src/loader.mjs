@@ -23,7 +23,7 @@
  *   · 不调 `boot()`：何时启动由调用方决定（通常装配层 `await loadPlugins(...)` 后 `await host.boot()`）。
  */
 import { CordiumError, ErrorCode, readOptions, describeValue } from '@cordium/kernel/internal';
-import { normalizeEntry, loadOne, hostEntry, assertHost, defaultImport, normalizeAllowedProtocols } from './entry.mjs';
+import { normalizeEntry, loadOne, hostEntry, assertHost, defaultImport, parseAllowedProtocols } from './entry.mjs';
 
 /**
  * 按清单加载并注册插件。
@@ -38,7 +38,7 @@ import { normalizeEntry, loadOne, hostEntry, assertHost, defaultImport, normaliz
 export async function loadPlugins(host, entries, options) {
   const { importModule = defaultImport, allowedProtocols } = readOptions(options, 'loadPlugins', ['importModule', 'allowedProtocols']);
   assertLoadArgs(host, entries, importModule);
-  const extraProtocols = normalizeAllowedProtocols(allowedProtocols, 'loadPlugins: allowedProtocols');
+  const extraProtocols = parseAllowedProtocols(allowedProtocols, 'loadPlugins: allowedProtocols');
   // ① 全部校验清单
   const normalized = entries.map((e, i) => normalizeEntry(e, `loadPlugins: entries[${i}]`, { allowedProtocols: extraProtocols }));
   // ② 全部加载模块（加载失败 ⇒ 一条都不注册）

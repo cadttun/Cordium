@@ -253,3 +253,20 @@ test('★ UI 贡献、EffectScope.dispose、MessageChannel.declareScope 与 regi
   });
   assert.doesNotThrow(() => host.registerPlugin(proxy, {}));
 });
+
+test('★ CordiumError instanceof 兼容跨路径重复模块实例，且拒绝普通对象伪造与误伤子类', () => {
+  const brand = Symbol.for('cordium.error');
+  const dup = new Error('dup instance');
+  Object.defineProperty(dup, brand, { value: true });
+  assert.equal(dup instanceof CordiumError, true);
+
+  const forgedPlain = { [brand]: true, name: 'CordiumError', code: 'invalid_argument' };
+  assert.equal(forgedPlain instanceof CordiumError, false);
+
+  class SubCordiumError extends CordiumError {}
+  const sub = new SubCordiumError('invalid_argument', 'sub');
+  const base = new CordiumError('invalid_argument', 'base');
+  assert.equal(sub instanceof SubCordiumError, true);
+  assert.equal(sub instanceof CordiumError, true);
+  assert.equal(base instanceof SubCordiumError, false);
+});

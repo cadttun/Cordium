@@ -35,8 +35,7 @@
       "}): Promise<any>;"
     ],
     "entry.d.mts": [
-      "import { normalizeAllowedProtocols } from '#module-href';",
-      "export { normalizeAllowedProtocols };",
+      "export declare function parseAllowedProtocols(allowedProtocols: readonly string[] | null | undefined, where: string): string[];",
       "export declare function normalizeEntry(entry: any, where: string, options?: {",
       "allowedProtocols?: readonly string[] | null;",
       "}): {",
@@ -111,13 +110,13 @@
       "}>>;"
     ],
     "module-href.browser.d.mts": [
-      "export declare function normalizeAllowedProtocols(allowedProtocols: readonly string[] | null | undefined, where: string): string[];",
+      "export declare function validateAllowedProtocols(allowedProtocols: readonly string[] | null | undefined, where: string): string[];",
       "export declare function toModuleHref(module: string | URL, where: string, options?: {",
       "allowedProtocols?: readonly string[] | null;",
       "}): string;"
     ],
     "module-href.d.mts": [
-      "export declare function normalizeAllowedProtocols(allowedProtocols: readonly string[] | null | undefined, where: string): string[];",
+      "export declare function validateAllowedProtocols(allowedProtocols: readonly string[] | null | undefined, where: string): string[];",
       "export declare function toModuleHref(module: string | URL, where: string, options?: {",
       "allowedProtocols?: readonly string[] | null;",
       "}): string;"
@@ -125,6 +124,13 @@
     "payload.d.mts": [
       "export declare const PAYLOAD_SCAN_NODES = 100000;",
       "export declare function payloadBytes(value: any): number;"
+    ],
+    "protocol-allowlist.d.mts": [
+      "export declare const SCHEME_RE: RegExp;",
+      "export declare const LEADING_SCHEME_RE: RegExp;",
+      "export declare const NODE_BLOCKED_PROTOCOLS: Set<string>;",
+      "export declare const BROWSER_BLOCKED_PROTOCOLS: Set<string>;",
+      "export declare function normalizeAllowedProtocols(allowedProtocols: readonly string[] | null | undefined, where: string, blocked?: ReadonlySet<string>): string[];"
     ],
     "reload.d.mts": [
       "export declare function reloadPlugin(host: import('@cordium/kernel').CordiumHost, entry: {",

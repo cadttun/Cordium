@@ -5,10 +5,19 @@
  * 每个函数都带 `fn`（调用方公开函数名）用作报错前缀，报文里点名是哪个入口出的错。
  */
 import { CordiumError, ErrorCode, describeError, MAX_TIMER_MS, deepFreeze } from '@cordium/kernel/internal';
-import { toModuleHref, normalizeAllowedProtocols } from '#module-href';
+import { toModuleHref, validateAllowedProtocols } from '#module-href';
 import { locateSyntaxError } from '#syntax-location';
 
-export { normalizeAllowedProtocols };
+/**
+ * 按当前运行环境校验并归一化额外允许的 URL 协议白名单。
+ *
+ * @param {readonly string[] | null | undefined} allowedProtocols
+ * @param {string} where 报错前缀
+ * @returns {string[]}
+ */
+export function parseAllowedProtocols(allowedProtocols, where) {
+  return validateAllowedProtocols(allowedProtocols, where);
+}
 
 const ENTRY_KEYS = new Set(['module', 'config', 'disabled', 'group', 'lifecycleTimeoutMs']);
 

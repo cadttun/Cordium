@@ -7,41 +7,19 @@
  * 本地文件系统路径与危险协议一律拒绝。
  */
 import { CordiumError, ErrorCode, describeValue } from '@cordium/kernel/internal';
+import { SCHEME_RE, LEADING_SCHEME_RE, BROWSER_BLOCKED_PROTOCOLS, normalizeAllowedProtocols } from './protocol-allowlist.mjs';
 
 const BASE_PROTOCOLS = ['http:', 'https:', 'data:', 'blob:'];
-const BLOCKED_PROTOCOLS = new Set([
-  'file:', 'about:', 'javascript:', 'vbscript:', 'mailto:', 'tel:', 'ftp:', 'ws:', 'wss:'
-]);
-const SCHEME_RE = /^[a-z][a-z0-9+.-]*:$/i;
-const LEADING_SCHEME_RE = /^([a-z][a-z0-9+.-]*):/i;
 
 /**
- * 校验并归一化调用方显式追加的 URL 协议白名单。
+ * 校验并归一化浏览器端额外允许的 URL 协议白名单。
  *
  * @param {readonly string[] | null | undefined} allowedProtocols
  * @param {string} where 报错前缀
  * @returns {string[]}
  */
-export function normalizeAllowedProtocols(allowedProtocols, where) {
-  if (allowedProtocols === undefined || allowedProtocols === null) return [];
-  if (!Array.isArray(allowedProtocols)) {
-    throw new CordiumError(ErrorCode.INVALID_ARGUMENT,
-      `${where} must be an array of URL protocol strings (e.g. ['app:']), got '${describeValue(allowedProtocols)}'`);
-  }
-  const out = [];
-  for (const raw of allowedProtocols) {
-    if (typeof raw !== 'string' || !SCHEME_RE.test(raw)) {
-      throw new CordiumError(ErrorCode.INVALID_ARGUMENT,
-        `${where} entry must be a URL protocol ending with ':', got '${describeValue(raw)}'`);
-    }
-    const proto = raw.toLowerCase();
-    if (BLOCKED_PROTOCOLS.has(proto)) {
-      throw new CordiumError(ErrorCode.INVALID_ARGUMENT,
-        `${where} protocol '${proto}' is not allowed in the browser`);
-    }
-    out.push(proto);
-  }
-  return out;
+export function validateAllowedProtocols(allowedProtocols, where) {
+  return normalizeAllowedProtocols(allowedProtocols, where, BROWSER_BLOCKED_PROTOCOLS);
 }
 
 function buildAllowedSet(extraProtocols) {
@@ -49,7 +27,7 @@ function buildAllowedSet(extraProtocols) {
   const pageProto = typeof globalThis.location?.protocol === 'string'
     ? globalThis.location.protocol.toLowerCase()
     : '';
-  if (pageProto && SCHEME_RE.test(pageProto) && !BLOCKED_PROTOCOLS.has(pageProto)) {
+  if (pageProto && SCHEME_RE.test(pageProto) && !BROWSER_BLOCKED_PROTOCOLS.has(pageProto)) {
     allowed.add(pageProto);
   }
   for (const p of extraProtocols) allowed.add(p);
@@ -63,7 +41,7 @@ function buildAllowedSet(extraProtocols) {
  * @returns {string}
  */
 export function toModuleHref(module, where, options) {
-  const extra = normalizeAllowedProtocols(options?.allowedProtocols, `${where} allowedProtocols`);
+  const extra = validateAllowedProtocols(options?.allowedProtocols, `${where} allowedProtocols`);
   const allowed = buildAllowedSet(extra);
   const listed = [...allowed].join(', ');
 

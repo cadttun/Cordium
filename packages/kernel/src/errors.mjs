@@ -106,6 +106,8 @@ export const ErrorCode = Object.freeze({
   INVALID_CATALOG: 'invalid_catalog'
 });
 
+const CORDIUM_ERROR_BRAND = Symbol.for('cordium.error');
+
 /**
  * 两层唯一的错误类。
  *
@@ -114,12 +116,32 @@ export const ErrorCode = Object.freeze({
  */
 export class CordiumError extends Error {
   /**
+   * 兼容同一进程因路径大小写或软链差异加载出多份 `errors.mjs` 时的 `instanceof CordiumError`。
+   * 仍要求 `value instanceof Error`，避免普通对象通过伪造 symbol 冒充错误实例；子类沿用标准判定。
+   * @param {unknown} value
+   * @returns {boolean}
+   */
+  static [Symbol.hasInstance](value) {
+    if (this === CordiumError) {
+      try {
+        return value instanceof Error
+          && (/** @type {any} */ (value)[CORDIUM_ERROR_BRAND] === true
+            || Function.prototype[Symbol.hasInstance].call(this, value));
+      } catch {
+        return false;
+      }
+    }
+    return Function.prototype[Symbol.hasInstance].call(this, value);
+  }
+
+  /**
    * @param {string} code ErrorCode 中的一个值
    * @param {string} message 给人看的细节（不是契约）
    * @param {{ cause?: unknown, pluginId?: string | null }} [options]
    */
   constructor(code, message, { cause, pluginId = null } = {}) {
     super(message, cause === undefined ? undefined : { cause });
+    Object.defineProperty(this, CORDIUM_ERROR_BRAND, { value: true });
     this.name = 'CordiumError';
     this.code = code;
     this.pluginId = pluginId;

@@ -1,5 +1,11 @@
-import { normalizeAllowedProtocols } from '#module-href';
-export { normalizeAllowedProtocols };
+/**
+ * 按当前运行环境校验并归一化额外允许的 URL 协议白名单。
+ *
+ * @param {readonly string[] | null | undefined} allowedProtocols
+ * @param {string} where 报错前缀
+ * @returns {string[]}
+ */
+export declare function parseAllowedProtocols(allowedProtocols: readonly string[] | null | undefined, where: string): string[];
 /**
  * 校验并规范化一个清单条目。
  * @param {any} entry
