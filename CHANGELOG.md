@@ -18,6 +18,10 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-27
+
+> 相对 `0.8.0`：仅含内部重构、类型收紧与边界修复，**零 API 增删、零破坏性变更** ⇒ 按 SemVer 升 `patch`。
+
 ### Changed
 
 - 抽出内部类 `packages/kernel/src/audit-log.mjs`（不经主入口或 `./internal` 导出），承接审计日志环形缓冲、错误独立留存、`onLog` 微任务投递队列与字段丢弃诊断；`CordiumHost` 保留既有公开接口与 `host.notes.md` 约定并改为委托调用。
