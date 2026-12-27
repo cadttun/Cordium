@@ -72,15 +72,12 @@ export function resolveProvider(contract, scopeKey, scopeAncestors) {
 }
 
 /**
- * 按契约声明的 access 级别校验调用方是否有权取用该服务。
+ * 与提供者解析无关的前置访问门：调用方必须已登记且处于已激活/激活中状态，且服务不得为 internal。
+ * 在 resolveProvider 之前调用，避免未注册调用方或插件从 no_provider 推断 internal 服务是否存在提供者。
  *
- * 全部读【宿主持有的记录】（pluginDependencies / pluginPermissions），
- * 不读插件能改的对象 —— 这是鉴权依据隔离的落点。
- *
- * @param {{ serviceName: string, contract: ServiceContract, callerPluginId: string, providerId: string | null,
- *           caller: CallerRecord | undefined, declaredDeps: Set<string> | undefined, grantedPerms: Set<string> | undefined }} ctx
+ * @param {{ serviceName: string, contract: ServiceContract, callerPluginId: string, caller: CallerRecord | undefined }} ctx
  */
-export function assertServiceAccess({ serviceName, contract, callerPluginId, providerId, caller, declaredDeps, grantedPerms }) {
+export function assertCallerAndInternalAccess({ serviceName, contract, callerPluginId, caller }) {
   if (!caller) {
     throw new CordiumError(ErrorCode.ACCESS_DENIED, `Security Violation: caller plugin '${callerPluginId}' is not registered`);
   }
@@ -97,6 +94,19 @@ export function assertServiceAccess({ serviceName, contract, callerPluginId, pro
       `Security Violation: service '${serviceName}' is internal and cannot be accessed by plugins`
     );
   }
+}
+
+/**
+ * 按契约声明的 access 级别校验调用方是否有权取用该服务。
+ *
+ * 全部读【宿主持有的记录】（pluginDependencies / pluginPermissions），
+ * 不读插件能改的对象 —— 这是鉴权依据隔离的落点。
+ *
+ * @param {{ serviceName: string, contract: ServiceContract, callerPluginId: string, providerId: string | null,
+ *           caller: CallerRecord | undefined, declaredDeps: Set<string> | undefined, grantedPerms: Set<string> | undefined }} ctx
+ */
+export function assertServiceAccess({ serviceName, contract, callerPluginId, providerId, caller, declaredDeps, grantedPerms }) {
+  assertCallerAndInternalAccess({ serviceName, contract, callerPluginId, caller });
 
   // declared 与 sensitive 都要求：调用方声明过【提供者插件】的依赖
   if (contract.access === ServiceAccess.DECLARED || contract.access === ServiceAccess.SENSITIVE) {

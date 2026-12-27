@@ -47,6 +47,18 @@ export declare function providerInScope(contract: ServiceContract, scopeKey: str
  */
 export declare function resolveProvider(contract: ServiceContract, scopeKey: string | symbol | null, scopeAncestors: (key: string | symbol | null) => Array<string | symbol>): ResolvedProvider | null;
 /**
+ * 与提供者解析无关的前置访问门：调用方必须已登记且处于已激活/激活中状态，且服务不得为 internal。
+ * 在 resolveProvider 之前调用，避免未注册调用方或插件从 no_provider 推断 internal 服务是否存在提供者。
+ *
+ * @param {{ serviceName: string, contract: ServiceContract, callerPluginId: string, caller: CallerRecord | undefined }} ctx
+ */
+export declare function assertCallerAndInternalAccess({ serviceName, contract, callerPluginId, caller }: {
+    serviceName: string;
+    contract: ServiceContract;
+    callerPluginId: string;
+    caller: CallerRecord | undefined;
+}): void;
+/**
  * 按契约声明的 access 级别校验调用方是否有权取用该服务。
  *
  * 全部读【宿主持有的记录】（pluginDependencies / pluginPermissions），

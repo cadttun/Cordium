@@ -59,7 +59,7 @@ export function makePluginManifest(overrides) {
  *
  * @example
  * const mod = writePluginModule(makePluginManifest({ id: 'plug.a' }));
- * try { await loadPlugins({ entries: [{ path: mod.path }] }); } finally { mod.cleanup(); }
+ * try { await loadPlugins(host, [{ module: mod.path }]); } finally { mod.cleanup(); }
  */
 export function writePluginModule(manifest, options = {}) {
   const { body = 'export function activate() {}\nexport function deactivate() {}\n', filename = 'plugin.mjs' } = options;

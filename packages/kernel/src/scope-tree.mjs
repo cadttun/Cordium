@@ -95,8 +95,11 @@ export class ScopeTree {
    * @returns {string | symbol} 实际生效的键 —— 属性为 symbol 的父键下会派发专属子键
    */
   declareScope(childKey, parentKey = null) {
-    if (!childKey) {
+    if (!childKey || (typeof childKey !== 'string' && typeof childKey !== 'symbol')) {
       throw new CordiumError(ErrorCode.INVALID_ARGUMENT, 'declareScope requires a non-empty child key');
+    }
+    if (typeof parentKey === 'symbol' && Symbol.keyFor(parentKey) !== undefined) {
+      throw new CordiumError(ErrorCode.INVALID_ARGUMENT, 'declareScope does not accept a registered symbol (Symbol.for) as parent key');
     }
     // ★ 私有作用域下的子键要换成【该父键专属】的 symbol，
     //   否则两个插件的 privateScope().scoped('sub') 会撞成同一个作用域。
@@ -159,8 +162,11 @@ export class ScopeTree {
    *   `parent` 是**实际**的父级（加入时可能不等于调用方请求的那个）
    */
   ensureScope(childKey, parentKey = null) {
-    if (!childKey) {
+    if (!childKey || (typeof childKey !== 'string' && typeof childKey !== 'symbol')) {
       throw new CordiumError(ErrorCode.INVALID_ARGUMENT, 'ensureScope requires a non-empty child key');
+    }
+    if (typeof parentKey === 'symbol' && Symbol.keyFor(parentKey) !== undefined) {
+      throw new CordiumError(ErrorCode.INVALID_ARGUMENT, 'ensureScope does not accept a registered symbol (Symbol.for) as parent key');
     }
     const key = (typeof parentKey === 'symbol') ? this.#privateChildKey(parentKey, childKey) : childKey;
     const existing = this.#scopes.get(key);
@@ -276,7 +282,7 @@ export class ScopeTree {
     }
     let child = map.get(label);
     if (!child) {
-      child = Symbol(`cordium.private-scope:${label}`);
+      child = Symbol(`cordium.private-scope:${String(label)}`);
       map.set(label, child);
     }
     return child;

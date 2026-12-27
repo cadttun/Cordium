@@ -8,7 +8,11 @@
  */
 
 import { CordiumError, ErrorCode } from './errors.mjs';
-import { assertScopeLive } from './host-util.mjs';
+import { assertScopeLive, describeError, describeValue } from './host-util.mjs';
+
+function formatTypeValue(value) {
+  try { return JSON.stringify(value); } catch { return describeValue(value); }
+}
 
 /**
  * @typedef {object} UIRegistryQueries
@@ -44,10 +48,24 @@ export class UIRegistry {
       + `its scope is already disposed (a disposed plugin must not register anything)`);
 
     const shorthand = typeof contribution === 'string';
-    const item = shorthand
-      ? { id: contribution, type: 'custom', ownerId }
-      : { ...contribution, ownerId };
-    if (!item.id) throw new CordiumError(ErrorCode.INVALID_ARGUMENT, 'UI contribution must have an id');
+    let item;
+    if (shorthand) {
+      item = { id: contribution, type: 'custom', ownerId };
+    } else {
+      if (contribution === null || typeof contribution !== 'object' || Array.isArray(contribution)) {
+        throw new CordiumError(ErrorCode.INVALID_ARGUMENT,
+          `UI contribution must be a string id or an object, got ${Array.isArray(contribution) ? 'array' : describeValue(contribution)}`);
+      }
+      try {
+        item = { ...contribution, ownerId };
+      } catch (err) {
+        throw new CordiumError(ErrorCode.INVALID_ARGUMENT,
+          `UI contribution could not be read: ${describeError(err)}`, { cause: err });
+      }
+    }
+    if (typeof item.id !== 'string' || !item.id) {
+      throw new CordiumError(ErrorCode.INVALID_ARGUMENT, 'UI contribution must have a non-empty string id');
+    }
 
     // ★ 字符串速记硬编码 `type:'custom'`。若装配方登记了类型值集且**不含** 'custom'，
     //   下面那道类型门会以 `unknown type "custom"` 报错 —— 而调用方**从没写过 'custom'**，
@@ -72,7 +90,7 @@ export class UIRegistry {
     //   ⚠️ 值集为空（装配方未登记）⇒ 不校验：内核不得替消费方猜它的值集。
     if (this.#q.isKnownType && this.#q.knownTypes().length > 0 && !this.#q.isKnownType(item.type)) {
       throw new CordiumError(ErrorCode.INVALID_ARGUMENT,
-        `UI contribution '${item.id}' by plugin '${ownerId}' has unknown type ${JSON.stringify(item.type)} — `
+        `UI contribution '${item.id}' by plugin '${ownerId}' has unknown type ${formatTypeValue(item.type)} — `
         + `types must be declared by the host via host.declareUIContributionTypes() `
         + `(declared: ${this.#q.knownTypes().join(', ')})`
       );

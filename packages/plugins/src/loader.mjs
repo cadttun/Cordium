@@ -22,7 +22,7 @@
  *   · 清单**整体先验证、再加载、再注册**：任一条目非法 / 模块加载失败 ⇒ 一条都不注册（不留半装状态）。
  *   · 不调 `boot()`：何时启动由调用方决定（通常装配层 `await loadPlugins(...)` 后 `await host.boot()`）。
  */
-import { CordiumError, ErrorCode, readOptions } from '@cordium/kernel/internal';
+import { CordiumError, ErrorCode, readOptions, describeValue } from '@cordium/kernel/internal';
 import { normalizeEntry, loadOne, hostEntry, assertHost, defaultImport } from './entry.mjs';
 
 /**
@@ -58,7 +58,9 @@ function assertUniqueIds(loaded) {
   const ids = loaded.map(l => l.plugin.manifest.id);
   const dup = ids.find((id, i) => ids.indexOf(id) !== i);
   if (dup !== undefined) {
-    throw new CordiumError(ErrorCode.DUPLICATE_PLUGIN, `loadPlugins: plugin '${dup}' appears more than once in the list`, { pluginId: dup });
+    throw new CordiumError(ErrorCode.DUPLICATE_PLUGIN,
+      `loadPlugins: plugin '${describeValue(dup)}' appears more than once in the list`,
+      { pluginId: typeof dup === 'string' ? dup : null });
   }
 }
 
@@ -74,19 +76,17 @@ function assertUniqueIds(loaded) {
  *     宿主留下半装状态 —— 与文件头「不留半装状态」的承诺相反。
  *   ⇒ 按依赖拓扑逆序，保证撤每个插件时它的依赖方都已先撤掉。
  */
-function rollbackOrder(loaded) {
-  const byId = new Map(loaded.map((l) => [l.plugin.manifest.id, l]));
+function rollbackOrder(ids, depsById) {
   const out = [];
   const seen = new Set();
   // ★ 迭代 DFS（此前递归，深依赖链会栈溢出）。与 ecosystem.mjs 的 topologicalOrder 同一形状：
   //   enter 压帧、leave 出帧；后序（先访问依赖、再收自己）⇒ 撤销时从末尾取，依赖方先撤。
   const enter = (id, stack) => {
     seen.add(id);
-    stack.push({ id, deps: Object.keys(byId.get(id).plugin.manifest.dependencies || {}), next: 0 });
+    stack.push({ id, deps: depsById.get(id) || [], next: 0 });
   };
   const leave = (frame) => out.push(frame.id);
-  for (const l of loaded) {
-    const rootId = l.plugin.manifest.id;
+  for (const rootId of ids) {
     if (seen.has(rootId)) continue;
     const stack = [];
     enter(rootId, stack);
@@ -95,7 +95,7 @@ function rollbackOrder(loaded) {
       if (frame.next >= frame.deps.length) { leave(stack.pop()); continue; }
       const depId = frame.deps[frame.next++];
       if (seen.has(depId)) continue;
-      if (!byId.has(depId)) { seen.add(depId); continue; }   // 依赖不在本批 ⇒ 与递归版一致：标记后跳过
+      if (!depsById.has(depId)) { seen.add(depId); continue; }   // 依赖不在本批 ⇒ 与递归版一致：标记后跳过
       enter(depId, stack);
     }
   }
@@ -116,7 +116,7 @@ async function registerAll(host, loaded) {
     // ★ 回滚【不完整】时以回滚错为准（宿主可能已脏），但把【原始注册失败】挂在 cause 上 ——
     //   否则 unregisterAll 一抛，下面的 `throw err` 就永远执行不到，
     //   调用方**永远看不到「为什么注册失败」**（实测：原始错误被顶掉）。
-    await unregisterAll(host, registered, loaded, err);
+    await unregisterAll(host, registered, err);
     throw err;
   }
 }
@@ -137,13 +137,18 @@ async function registerAll(host, loaded) {
  *
  * @param {import('@cordium/kernel').CordiumHost} host
  * @param {string[]} ids 本次真的注册成功的插件 id
- * @param {ReadonlyArray<{ plugin: { manifest: { id: string, dependencies?: object } } }>} loaded
  * @param {unknown} originalError 触发回滚的【原始注册失败】—— 挂到回滚错的 cause
  */
-async function unregisterAll(host, ids, loaded, originalError) {
+async function unregisterAll(host, ids, originalError) {
+  // 直接从宿主取已注册插件的归一化依赖表：既避开失败条目（可能是畸形 Proxy / 抛错 getter），
+  // 也保证带首尾空白的依赖键与宿主内部记录一致。
+  const diagPlugins = typeof host.getDiagnostics === 'function' ? host.getDiagnostics().plugins : [];
+  const depsById = new Map(ids.map((id) => [
+    id,
+    Object.keys(diagPlugins.find((p) => p.id === id)?.dependencies || {})
+  ]));
   const failed = [];
-  for (const id of rollbackOrder(loaded)) {
-    if (!ids.includes(id)) continue;              // 只撤本次真的注册成功的
+  for (const id of rollbackOrder(ids, depsById)) {
     try { await host.unregisterPlugin(id); }
     catch (err) { failed.push(`${id}(${err?.code ?? 'unknown'})`); }
   }

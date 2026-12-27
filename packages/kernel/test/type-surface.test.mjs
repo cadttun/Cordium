@@ -56,7 +56,8 @@ test('★ 快照必须真的抓到了类型（非空扫描，否则门禁是空�
   assert.ok(plugins.files['isolation.d.mts'].some(l => l.includes('callIsolated')), 'isolation.d.mts 里必须能看到 callIsolated');
   // 归一化必须**剥掉注释**：JSDoc 里的 `@param` 不得出现在快照里
   const jsdocLeak = [];
-  for (const pkg of PKGS) for (const [name, lines] of Object.entries(kernel.files)) {
+  const surfaces = { kernel, plugins };
+  for (const pkg of PKGS) for (const [name, lines] of Object.entries(surfaces[pkg].files)) {
     for (const l of lines) if (l.startsWith('*') || l.startsWith('/*')) jsdocLeak.push(`${pkg}/${name}: ${l.slice(0, 80)}`);
   }
   assert.deepEqual(jsdocLeak, [], '\n归一化没剥净注释：\n' + jsdocLeak.join('\n'));

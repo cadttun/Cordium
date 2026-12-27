@@ -163,30 +163,59 @@ export function wrapServiceHandle(serviceName, impl, check, providerId) {
    *   本仓常态是普通对象字面量（数据属性），访问器属边角 —— 但边角也是提供者代码，不能漏门。
    *   ⚠️ 数据属性是**惰性值**（读它不执行任何提供者代码）⇒ 仍原样返回，本改动不影响。
    */
-  const gateAccessor = (target, prop) => {
-    if (!isAccessor(target, prop)) return;
+  const assertAvailable = () => {
     const reason = check();
     if (reason) {
       throw new CordiumError(ErrorCode.SERVICE_UNAVAILABLE, `Service '${serviceName}' is unavailable: ${reason}`);
     }
   };
 
-  /** 把描述符里的 get / set 包一层（过门后再以【原对象】为 this 调用）。`undefined` 原样返回。 */
-  const gatedAccessor = (target, fn) => {
+  const serviceFailed = (what, err) => new CordiumError(ErrorCode.SERVICE_FAILED,
+    `Service '${serviceName}' ${what} (provider '${providerId}') failed: ${summarizeCause(err)}`,
+    { cause: err, pluginId: providerId });
+
+  /** 把描述符里的 get 包一层（过门后再以【原对象】为 this 调用，异常统一套信封）。`undefined` 原样返回。 */
+  const gatedAccessor = (target, fn, prop) => {
     if (typeof fn !== 'function') return fn;
     return function (...args) {
-      const reason = check();
-      if (reason) {
-        throw new CordiumError(ErrorCode.SERVICE_UNAVAILABLE, `Service '${serviceName}' is unavailable: ${reason}`);
+      assertAvailable();
+      try {
+        return fn.apply(target, args);
+      } catch (err) {
+        throw serviceFailed(`getter '${String(prop)}'`, err);
       }
-      return fn.apply(target, args);
     };
   };
 
   return new Proxy(impl, {
+    apply(target, thisArg, args) {
+      assertAvailable();
+      const failed = err => serviceFailed('call', err);
+      let result;
+      try {
+        result = Reflect.apply(target, thisArg, args);
+      } catch (err) {
+        throw failed(err);
+      }
+      if (result instanceof Promise) return result.then(undefined, err => { throw failed(err); });
+      return result;
+    },
+    construct(target, args, newTarget) {
+      assertAvailable();
+      try {
+        return Reflect.construct(target, args, newTarget);
+      } catch (err) {
+        throw serviceFailed('constructor', err);
+      }
+    },
     get(target, prop) {
-      gateAccessor(target, prop);          // ★ 访问器：读前过门（见上）
-      const value = target[prop];
+      if (isAccessor(target, prop)) assertAvailable();
+      let value;
+      try {
+        value = target[prop];
+      } catch (err) {
+        throw serviceFailed(`getter '${String(prop)}'`, err);
+      }
       if (typeof value !== 'function') return value;
       // 不变量：自有 + 不可写 + 不可配置的属性必须原样返回，不能替换成包装函数
       if (isFrozenOwn(target, prop)) return value;
@@ -199,7 +228,7 @@ export function wrapServiceHandle(serviceName, impl, check, providerId) {
      * ★ 不变量（MDN · handler.getOwnPropertyDescriptor）：target 属性 non-configurable 时必须原样返回
      *   （数据属性还要 non-writable）；否则 `value` / `get` / `set` 可替换。此处与 get 陷阱同一条件、返回**同一个**包装函数
      *   （缓存复用 ⇒ `handle.m === Object.getOwnPropertyDescriptor(handle,'m').value`）。
-     * ★ 访问器属性：`desc.get` / `desc.set` 也要包（否则 `desc.get.call(handle)` 直接跑裸 getter，绕过门）。
+     * ★ 访问器属性：`desc.get` 过门且异常套信封，`desc.set` 统一拒绝写入以守住句柄只读契约。
      * ⚠️ 残留：`Object.getPrototypeOf(handle).method` 对**类实例**实现仍是裸方法 ——
      *   拦它要换掉原型、会破 `instanceof` 与不变量；普通对象字面量实现（本仓常态）不受影响。
      */
@@ -210,9 +239,13 @@ export function wrapServiceHandle(serviceName, impl, check, providerId) {
       if ('value' in desc && typeof desc.value === 'function' && !isFrozenOwn(target, prop)) {
         return { ...desc, value: wrappedFor(target, prop) };
       }
-      // ★ 访问器属性 ⇒ get / set 换成过门的（不变量：仅 configurable 可换，non-configurable 必须原样）
+      // ★ 访问器属性 ⇒ get 过门、set 只读（不变量：仅 configurable 可换，non-configurable 必须原样）
       if (('get' in desc || 'set' in desc) && desc.configurable !== false) {
-        return { ...desc, get: gatedAccessor(target, desc.get), set: gatedAccessor(target, desc.set) };
+        return {
+          ...desc,
+          get: gatedAccessor(target, desc.get, prop),
+          set: typeof desc.set === 'function' ? () => readOnly(serviceName, `assign '${String(prop)}'`) : desc.set
+        };
       }
       return desc;
     },

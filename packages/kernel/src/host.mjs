@@ -57,9 +57,9 @@ import { ActionRegistry } from './action-registry.mjs';
 import { satisfiesSemVer, isValidSemVer } from './semver.mjs';
 import {
   dependencyGraph, unresolvedDependencies, resolveTopologicalOrder,
-  assertDependenciesActive, dependentsOf, hasReadyDependency
+  assertDependenciesActive, dependentsOf, hasReadyDependency, hasCycleWithReplacement
 } from './dependency-graph.mjs';
-import { resolveProvider, assertServiceAccess } from './service-resolution.mjs';
+import { resolveProvider, assertCallerAndInternalAccess, assertServiceAccess } from './service-resolution.mjs';
 import { formatFailure } from './failure-report.mjs';
 import { pluginSnapshot, serviceSnapshot, freshCounters } from './diagnostics-projection.mjs';
 // ★ 不读宿主状态的模块级函数已搬出（原样，零行为变化）
@@ -182,6 +182,18 @@ function assertTimeoutOption(label, value) {
 function assertStringArg(method, name, value) {
   if (typeof value !== 'string') {
     throw new CordiumError(ErrorCode.INVALID_ARGUMENT, `CordiumHost.${method}: ${name} must be a string, got ${describeValue(value)}`);
+  }
+}
+
+/** 把原始 manifest 顶层字段一次性读成快照，防止校验与丢字段诊断之间二次触发 Proxy / getter */
+function snapshotRawManifest(rawManifest) {
+  if (!rawManifest || typeof rawManifest !== 'object') {
+    throw new CordiumError(ErrorCode.INVALID_MANIFEST, 'Plugin manifest must be an object');
+  }
+  try {
+    return { ...rawManifest };
+  } catch (err) {
+    throw new CordiumError(ErrorCode.INVALID_MANIFEST, `Plugin manifest could not be read: ${describeError(err)}`, { cause: err });
   }
 }
 
@@ -551,7 +563,7 @@ export class CordiumHost {
     // ★ 不构造错误对象 —— 这里没有「失败」，只要一份栈；借 captureStackTrace 挂到普通对象上，
     //   并把 log() 自身这一帧裁掉（栈顶就是调用方）。
     if (level === 'error') {
-      const holder = { name: 'Log', message };
+      const holder = { name: 'Log', message: entry.message };
       Error.captureStackTrace(holder, this.log);
       entry.stack = holder.stack;
     }
@@ -743,6 +755,13 @@ export class CordiumHost {
         + `'${describeValue(options.optionalProvider)}' (expected a plugin id)`
       );
     }
+    if (options.requiredPermission !== undefined && options.requiredPermission !== null
+        && (typeof options.requiredPermission !== 'string' || !PLUGIN_ID_PATTERN.test(options.requiredPermission))) {
+      throw new CordiumError(ErrorCode.INVALID_PERMISSION,
+        `Service Violation: contract '${serviceName}' declares invalid requiredPermission `
+        + `'${describeValue(options.requiredPermission)}' (expected lowercase segments joined by . _ -)`
+      );
+    }
     // ★ 接口形状（可选）。同样只在显式传值时校验，且在写表之前 ——
     //   写错的方法表若静默落表，注册期校验会拿一张错表去拒绝正当实现（或放过错误实现）。
     const methods = normalizeContractMethods(serviceName, options.methods);
@@ -752,7 +771,7 @@ export class CordiumHost {
     const record = {
       // ★ 默认取最严格级别：忘记声明不等于放行
       access: options.access || ServiceAccess.SENSITIVE,
-      requiredPermission: options.requiredPermission || null,
+      requiredPermission: options.requiredPermission ?? null,
       // ★ 可选提供者：声明后，提供者未安装时取服务会返回 code='optional_unavailable'。
       //   ⚠️ 这里同样是【白名单重建】—— 新契约字段必须一并列出，否则会被静默丢弃。
       optionalProvider: options.optionalProvider || null,
@@ -774,13 +793,13 @@ export class CordiumHost {
       scopedProviders: new Map()
     };
 
-    // ★ 契约由宿主声明 ⇒ 其 requiredPermission 本身就是宿主对这个权限名的定义，自动入词表。
-    if (record.requiredPermission !== null) this.declarePermissions([record.requiredPermission]);
-
     const droppedContract = diffServiceContractFields(serviceName, options, record);
     if (droppedContract) this.recordManifestDiagnostic(droppedContract);
 
     if (this.#serviceContracts.has(serviceName)) return;
+    // ★ 契约由宿主声明 ⇒ 其 requiredPermission 本身就是宿主对这个权限名的定义，自动入词表。
+    //   放在幂等短路之后，避免被忽略的重复声明把权限名泄漏进全局词表。
+    if (record.requiredPermission !== null) this.declarePermissions([record.requiredPermission]);
     this.#serviceContracts.set(serviceName, record);
     this.#touchRegistry();
   }
@@ -868,11 +887,12 @@ export class CordiumHost {
   registerPlugin(rawManifest, entry = null, options) {
     const { lifecycleTimeoutMs } = readOptions(options, 'CordiumHost.registerPlugin', ['lifecycleTimeoutMs'], ErrorCode.INVALID_OPTION);
     assertTimeoutOption("registerPlugin option 'lifecycleTimeoutMs'", lifecycleTimeoutMs);
-    const manifest = validateManifest(rawManifest);
+    const snapshot = snapshotRawManifest(rawManifest);
+    const manifest = validateManifest(snapshot);
     // ★★ 白名单重建会【静默丢弃】未列出的字段 —— 本项目已因此踩过两次坑。
     //   此处把「输入有、输出没有」的字段显式记入结构化诊断（宿主 log + 诊断快照）。
-    //   rawManifest 走到这里已过 validateManifest（必为对象），故可读成键值视图比对丢字段。
-    const droppedDiagnostic = diffManifestFields('kernel', /** @type {Record<string, unknown>} */ (rawManifest), manifest, manifest.id);
+    //   复用入口快照，避免二次读取 Proxy / getter 抛出无码错误。
+    const droppedDiagnostic = diffManifestFields('kernel', snapshot, manifest, manifest.id);
     if (droppedDiagnostic) {
       this.recordManifestDiagnostic(droppedDiagnostic);
     }
@@ -939,17 +959,8 @@ export class CordiumHost {
    * 注册时不查环（boot 的拓扑排序会报）；替换发生在运行期，等到下次 boot 才报就晚了。
    */
   #assertNoNewCycle(id, manifest) {
-    const seen = new Set();
-    const stack = Object.keys(manifest.dependencies);
-    while (stack.length > 0) {
-      const cur = stack.pop();
-      if (cur === id) {
-        throw new CordiumError(ErrorCode.CYCLIC_DEPENDENCY, `Cannot replace plugin '${id}': its new dependencies lead back to itself`, { pluginId: id });
-      }
-      if (seen.has(cur)) continue;
-      seen.add(cur);
-      const rec = this.#plugins.get(cur);
-      if (rec) stack.push(...Object.keys(rec.manifest.dependencies));
+    if (hasCycleWithReplacement(this.#plugins, id, manifest)) {
+      throw new CordiumError(ErrorCode.CYCLIC_DEPENDENCY, `Cannot replace plugin '${id}': its new dependencies lead back to itself`, { pluginId: id });
     }
   }
 
@@ -1019,7 +1030,8 @@ export class CordiumHost {
   replacePlugin(rawManifest, entry = null, options) {
     const { lifecycleTimeoutMs } = readOptions(options, 'CordiumHost.replacePlugin', ['lifecycleTimeoutMs'], ErrorCode.INVALID_OPTION);
     assertTimeoutOption("replacePlugin option 'lifecycleTimeoutMs'", lifecycleTimeoutMs);
-    const manifest = validateManifest(rawManifest);
+    const snapshot = snapshotRawManifest(rawManifest);
+    const manifest = validateManifest(snapshot);
     const id = manifest.id;
     const record = this.#plugins.get(id);
     if (!record) throw new CordiumError(ErrorCode.PLUGIN_NOT_FOUND, `Plugin '${id}' not found (replacePlugin only replaces a registered plugin)`);
@@ -1035,19 +1047,20 @@ export class CordiumHost {
     };
     assertDependentsSatisfied();
     this.#assertNoNewCycle(id, manifest);
-    // rawManifest 已过 validateManifest（必为对象）⇒ 读成键值视图比对丢字段
-    const droppedDiagnostic = diffManifestFields('kernel', /** @type {Record<string, unknown>} */ (rawManifest), manifest, id);
+    const droppedDiagnostic = diffManifestFields('kernel', snapshot, manifest, id);
     if (droppedDiagnostic) this.recordManifestDiagnostic(droppedDiagnostic);
 
     const run = this.#serializeLifecycle(id, async () => {
       // ★ 排队期间可能已被移除 / 重新注册，或有新依赖方注册 ⇒ 任务体内重新校验
       if (this.#plugins.get(id) !== record) throw new CordiumError(ErrorCode.PLUGIN_NOT_FOUND, `Plugin '${id}' not found`);
       assertDependentsSatisfied();
+      this.#assertNoNewCycle(id, manifest);
       const wasActive = record.state === LifecycleState.ACTIVE;
       if (wasActive) {
         await this.#stopDependents(id);
         await this.#deactivatePluginNow(id);
       }
+      this.#assertNoNewCycle(id, manifest);
       const previous = this.#swapPlugin(record, { manifest, entry, lifecycleTimeoutMs: lifecycleTimeoutMs ?? null });
       this.log('info', `Plugin replaced: ${id} v${previous.manifest.version} -> v${manifest.version}`);
       if (!wasActive) return;
@@ -1140,6 +1153,7 @@ export class CordiumHost {
     // 部分失败必须回滚：否则某个插件激活失败时，先前已激活的插件会停留在 ACTIVE，
     // 宿主处于半启动状态，调用方重试 boot() 还会因重复注册再次抛错，无法自愈。
     const activated = [];
+    const readied = [];
     // ★ 级联停用配套：被【显式停用】的插件不得被 boot 顺手拉起（此前 deactivate a → 注册 b → boot ⇒ a 复活）。
     // 详见 host.notes.md §24。
     const unavailable = new Set();
@@ -1163,7 +1177,9 @@ export class CordiumHost {
             deferred.add(id);
             continue;
           }
+          const beforeReady = rec.state;
           this.#setState(rec, LifecycleState.READY);
+          if (beforeReady !== LifecycleState.READY) readied.push([id, rec]);
           deferred.add(id);
           this.log('info', `Plugin '${id}' is ready (lazy: waiting to be triggered)`);
           continue;
@@ -1190,6 +1206,11 @@ export class CordiumHost {
           });
         } catch (rollbackError) {
           this.#logFailure('warn', `Rollback of plugin '${id}' failed`, rollbackError, id);
+        }
+      }
+      for (const [id, rec] of readied.reverse()) {
+        if (this.#plugins.get(id) === rec && rec.state === LifecycleState.READY) {
+          this.#setState(rec, LifecycleState.DISCOVERED);
         }
       }
       this.#setBooted(false);
@@ -1533,13 +1554,14 @@ export class CordiumHost {
       await this.#deactivatePluginNow(pluginId);
       // ★ 停用钩子是插件代码，可能在期间注册新的依赖方 ⇒ 删除前再验一次（失败则保持已停用、不删除）。
       assertNoDependents();
+      const lastState = record.state;
       this.#plugins.delete(pluginId);
       this.#pluginPermissions.delete(pluginId);
       this.#pluginDependencies.delete(pluginId);
       this.#pluginOptionalDependencies.delete(pluginId);
       // ★ `to` = null 表示「已不在表里」。★ 位置在删除【之后】—— 通知必须晚于事实，
       //   否则监听器回调里去查 `getDiagnostics()` 还会看到这个插件。
-      this.#announcePresence(pluginId, LifecycleState.DISABLED, null);
+      this.#announcePresence(pluginId, lastState, null);
       this.log('info', `Plugin unregistered: ${pluginId}`);
     });
   }
@@ -1666,6 +1688,9 @@ export class CordiumHost {
       // 详见 host.notes.md §43。
       on: (name, listener, options) => this.#subscribeForPlugin(pluginId, scope, name, listener, options, scopeKey),
       once: (name, listener, options) => {
+        if (((typeof name === 'string' && name) || typeof name === 'symbol') && typeof listener !== 'function') {
+          throw new CordiumError(ErrorCode.INVALID_ARGUMENT, `MessageChannel.subscribe('${describeValue(name)}') requires a function listener`);
+        }
         let off = null;
         let fired = false;
         off = this.#subscribeForPlugin(pluginId, scope, name, (...args) => {
@@ -1927,6 +1952,13 @@ export class CordiumHost {
     //   `'${callerPluginId}'` 模板字面量 ⇒ 引擎级 TypeError（无码）。本仓口径「公开 API 的非法输入
     //   一律带码」。falsy 仍走上面的 identity_required，语义不变 —— 故门放在这条之后。
     assertStringArg('getService', 'callerPluginId', callerPluginId);
+    // 先检查调用方状态与 internal 契约，避免未注册调用方或插件从 no_provider 推断内部服务是否有提供者。
+    assertCallerAndInternalAccess({
+      serviceName,
+      contract,
+      callerPluginId,
+      caller: this.#plugins.get(callerPluginId)
+    });
     // ★ 可选依赖的提供者【不可用】⇒ 统一返回 optional_unavailable。
     // 详见 host.notes.md §51。
     if (contract.optionalProvider) {
@@ -2076,8 +2108,9 @@ export class CordiumHost {
   #subscribeForPlugin(pluginId, scope, name, listener, options, scopeKey) {
     // ★ scopeLabel 由【闭包】决定，并放在展开之后覆盖插件传的值 ——
     // 详见 host.notes.md §58。
+    const opts = readOptions(options, 'ctx.on', ['prepend', 'global', 'scopeLabel', 'owner'], ErrorCode.INVALID_OPTION);
     const off = this.#channel.subscribe(name, listener, {
-      ...options,
+      ...opts,
       global: false,
       scopeLabel: scopeKey ?? null,
       owner: pluginId   // ★ 同理由宿主注入（ctx 闭包里的身份）：监听器出错时报的是真实归属，插件冒充不了别人
@@ -2247,20 +2280,24 @@ export class CordiumHost {
    * @returns {Promise<number>} 成功激活的个数
    */
   async #activateAllReady(reason) {
-    let woken = 0;
-    // ★ 直接迭代插件表：这一路只改 `state`，不增删条目（激活钩子拿到的是 ctx，注册不了插件），
-    //   故无需为「迭代中改表」做快照。
+    const wasReady = [];
     for (const [id, rec] of this.#plugins) {
-      if (rec.state !== LifecycleState.READY) continue;
+      if (rec.state === LifecycleState.READY) wasReady.push([id, rec]);
+    }
+    for (const [id, rec] of wasReady) {
+      if (this.#plugins.get(id) !== rec || rec.state !== LifecycleState.READY) continue;
       try {
-        await this.#activateReadyDependencies(id);
         await this.activatePlugin(id);
-        woken += 1;
         this.log('info', `Lazy plugin '${id}' activated because ${reason}`);
       } catch (err) {
         // 不吞：失败的懒插件进 failed，原因进日志；其它懒插件继续尝试
         this.#logFailure('warn', `Failed to activate lazy plugin '${id}' (${reason})`, err, id);
       }
+    }
+    // 统计整个过程里真正从 ready 走到 active 的插件数（含传递激活的懒依赖，即使依赖方自身激活失败）。
+    let woken = 0;
+    for (const [id, rec] of wasReady) {
+      if (this.#plugins.get(id) === rec && rec.state === LifecycleState.ACTIVE) woken += 1;
     }
     return woken;
   }

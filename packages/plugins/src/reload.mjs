@@ -25,7 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CordiumError, ErrorCode, readOptions, describeError } from '@cordium/kernel/internal';
+import { CordiumError, ErrorCode, MAX_TIMER_MS, readOptions, describeError, describeValue } from '@cordium/kernel/internal';
 import { normalizeEntry, loadOne, hostEntry, assertHost, defaultImport } from './entry.mjs';
 
 let generation = 0;
@@ -33,7 +33,9 @@ let generation = 0;
 /** 同一文件每次得到不同的地址 ⇒ Node 的模块缓存认作新模块 */
 function freshHref(href) {
   generation += 1;
-  return `${href}${href.includes('?') ? '&' : '?'}cordium-reload=${generation}`;
+  const u = new URL(href);
+  u.searchParams.set('cordium-reload', String(generation));
+  return u.href;
 }
 
 /** 清单条目 → 规范化结果；只收本地文件（data: 的内容就在地址里，加查询串会改掉内容；远程地址没法监视） */
@@ -70,6 +72,9 @@ function assertHotReloadable(running, manifest, force) {
 export async function reloadPlugin(host, entry, options) {
   const { force = false, importModule = defaultImport } = readOptions(options, 'reloadPlugin', ['force', 'importModule']);
   assertHost(host, 'reloadPlugin');
+  if (typeof force !== 'boolean') {
+    throw new CordiumError(ErrorCode.INVALID_ARGUMENT, `reloadPlugin: force must be a boolean, got ${describeValue(force)}`);
+  }
   if (typeof importModule !== 'function') throw new CordiumError(ErrorCode.INVALID_ARGUMENT, 'reloadPlugin: importModule must be a function');
   const e = readEntry(entry, 'reloadPlugin: entry');
   const plugin = await loadOne(freshHref(e.href), importModule, 'reloadPlugin');
@@ -83,7 +88,8 @@ export async function reloadPlugin(host, entry, options) {
   assertHotReloadable(running, plugin.manifest, force);
   const replaceOptions = e.lifecycleTimeoutMs === undefined ? undefined : { lifecycleTimeoutMs: e.lifecycleTimeoutMs };
   await host.replacePlugin(plugin.manifest, hostEntry(plugin, e.config), replaceOptions);
-  return { id, version: host.getDiagnostics().plugins.find(p => p.id === id).version, previousVersion: running.version };
+  const updated = host.getDiagnostics().plugins.find(p => p.id === id);
+  return { id, version: updated?.version ?? plugin.manifest.version, previousVersion: running.version };
 }
 
 /**
@@ -114,8 +120,11 @@ export function watchPlugins(host, entries, options) {
   for (const [name, fn] of [['onReload', onReload], ['onError', onError], ['importModule', importModule]]) {
     if (typeof fn !== 'function') throw new CordiumError(ErrorCode.INVALID_ARGUMENT, `watchPlugins: ${name} must be a function`);
   }
-  if (typeof debounceMs !== 'number' || !Number.isFinite(debounceMs) || debounceMs < 0) {
-    throw new CordiumError(ErrorCode.INVALID_ARGUMENT, 'watchPlugins: debounceMs must be a non-negative number');
+  if (typeof force !== 'boolean') {
+    throw new CordiumError(ErrorCode.INVALID_ARGUMENT, `watchPlugins: force must be a boolean, got ${describeValue(force)}`);
+  }
+  if (typeof debounceMs !== 'number' || !Number.isFinite(debounceMs) || debounceMs < 0 || debounceMs > MAX_TIMER_MS) {
+    throw new CordiumError(ErrorCode.INVALID_ARGUMENT, `watchPlugins: debounceMs must be a finite number in [0, ${MAX_TIMER_MS}], got ${describeValue(debounceMs)}`);
   }
 
   // 先全部校验（任一条目非法 ⇒ 一个监视都不开）
@@ -170,7 +179,12 @@ export function watchPlugins(host, entries, options) {
       const w = fs.watch(dir, (_event, filename) => {
         if (closed || !filename) return;
         for (const t of group) {
-          if (path.basename(t.file) !== String(filename)) continue;
+          const base = path.basename(t.file);
+          const name = String(filename);
+          const matched = (process.platform === 'win32' || process.platform === 'darwin')
+            ? base.toLowerCase() === name.toLowerCase()
+            : base === name;
+          if (!matched) continue;
           clearTimeout(t.timer);
           t.timer = setTimeout(() => { t.timer = null; if (!closed) void run(t); }, debounceMs);
         }

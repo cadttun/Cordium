@@ -69,7 +69,7 @@ export function deactivate() {
 | `name` | | string | 插件目录 / 市场用的名称（见下一小节）。内核不保留，登记时丢弃并记一条 `info` 级诊断 |
 | `hotReload` | | boolean | 默认 `false`。写 `true` 表示本插件可以在进程内热重载：它只在 `ctx` 上登记东西，或自己开的外部资源都在 `deactivate` / `ctx.scope` 里释放干净。开发期重载器只重载写了它的插件，见 [§10](#开发期热重载) |
 
-- 不在上表的字段会被丢弃，并记一条诊断（`host.getDiagnostics().manifestDiagnostics`）。**分级按整条诊断判定**：这条 manifest 里只要有**两层都不认**的字段（多半是拼写错误），整条记 `warn`，同一条里被列出的描述符字段（如 `name`、`config`）也一并算在该条的 `fields` 里；一个都不认的字段也没有时，才记 `info`。
+- 不在上表的字段会被丢弃，并记一条诊断（`host.getDiagnostics().manifestDiagnostics`）。**分级按整条诊断判定**：这条 manifest 里只要有**两层都不认**的字段（多半是拼写错误），整条记 `warn`，同一条里被列出的描述符字段（如 `name`）也一并算在该条的 `fields` 里；一个都不认的字段也没有时，才记 `info`。
 - 插件拿到的 `ctx.manifest` 是规范化后的**冻结副本**，改它不会影响宿主，也不能借此提权。
 - 依赖范围语法与 npm 相同（`^1.2.0`、`~1.2`、`>=1 <2`、`1.x`、`*` 等）；`latest` 之类的 tag 不是合法范围。
 
@@ -162,7 +162,7 @@ export function deactivate() {
 | `serial(name, ...args)` | **Promise** | 依次询问，第一个给出结果的胜出 |
 | `waterfall(name, ...args, fallback)` | 结果（链上有 async 时为 Promise） | 中间件链 |
 | `watchService(name, listener)` | 退订函数 | 监听某个服务的注册 / 注销 |
-| `watchPluginState(listener)` | 退订函数 | 监听**任意插件**的状态变更（注册 / 启停 / 等触发 / 激活失败）。回调收到冻结的 `{ id, from, to }`；`from` 为 `null` 表示新注册，`to` 为 `null` 表示已移出。中间态（`activating` / `stopping`）也会推 |
+| `watchPluginState(listener)` | 退订函数 | 监听**任意插件**的状态变更（注册 / 启停 / 等触发 / 激活失败）。回调收到冻结的 `{ id, from, to, revision }`；`from` 为 `null` 表示新注册，`to` 为 `null` 表示已移出。中间态（`activating` / `stopping`）也会推 |
 | `registerUIContribution(item)` | undefined | 登记一条 UI 贡献（`{ id, type, ... }` 或字符串 id）。`type` 由装配方用 `host.declareUIContributionTypes([...])` 声明值集；声明了之后写别的值当场抛 `invalid_argument`（没声明则不做校验） |
 
 - `dispatchAction` 总是返回 Promise；`parallel` / `serial` 正常调用返回 Promise（旧 `ctx` 上会先同步抛 `scope_disposed`，见下条）。`waterfall` 在**实际走到**的监听器与 `fallback` 都同步时直接返回结果，实际走到某一环返回 Promise 时整条链返回 Promise，稳妥的写法是一律 `await`。其余方法都是同步的。

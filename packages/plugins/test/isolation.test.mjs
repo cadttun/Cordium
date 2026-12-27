@@ -314,9 +314,9 @@ test('payloadBytes：二进制按整个底层 buffer 计且去重；字符串按
   assert.equal(payloadBytes([new Uint8Array(buf, 0, 10)]), 1000, '视图克隆时复制整块 buffer');
   assert.equal(payloadBytes([buf, new Uint8Array(buf), buf]), 1000, '同一块只计一次');
   assert.equal(payloadBytes(['abcd', 1, null]), 4 + 8 + 8, '容器本身不计，标量各 8');
-  assert.equal(payloadBytes({ m: new Map([['k', new ArrayBuffer(5)]]), s: new Set(['xy']) }), 1 + 5 + 2);
+  assert.equal(payloadBytes({ m: new Map([['k', new ArrayBuffer(5)]]), s: new Set(['xy']) }), 1 + 1 + 1 + 5 + 2);
   const cyc = { a: 'z' }; cyc.self = cyc;
-  assert.equal(payloadBytes(cyc), 1, '环只走一次');
+  assert.equal(payloadBytes(cyc), 1 + 1 + 4, '环只走一次（含对象键名长度）');
   const t0 = Date.now();
   assert.ok(payloadBytes(new Array(2_000_000).fill(1)) <= PAYLOAD_SCAN_NODES * 8 + 8);
   assert.ok(Date.now() - t0 < 500, '100 万级容器不逐项展开');

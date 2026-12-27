@@ -82,6 +82,7 @@
       "export declare function unresolvedDependencies(plugins: PluginTable, id: string, manifest: PluginManifest, reach: (id: string) => Set<string>, booted: boolean): UnresolvedEntry[];",
       "export declare function orderingEdges(plugins: PluginTable, id: string, manifest: PluginManifest): string[];",
       "export declare function resolveTopologicalOrder(plugins: PluginTable): string[];",
+      "export declare function hasCycleWithReplacement(plugins: PluginTable, id: string, manifest: PluginManifest): boolean;",
       "export declare function assertDependenciesActive(plugins: PluginTable, pluginId: string, record: PluginRecord): void;",
       "export declare function dependentsOf(plugins: PluginTable, pluginId: string): any[];",
       "export declare function hasReadyDependency(plugins: PluginTable, pluginId: string): boolean;"
@@ -468,9 +469,9 @@
       "untrackTimer(timerId: any): boolean;",
       "trackService(serviceName: string): void;",
       "trackUIContribution(contributionId: string): void;",
-      "dispose(releaseKey: symbol | null, { timeoutMs }?: {",
+      "dispose(releaseKey: symbol | null, options?: {",
       "timeoutMs?: number;",
-      "}): any;",
+      "} | null): any;",
       "}"
     ],
     "semver-api.d.mts": [
@@ -531,6 +532,12 @@
       "};",
       "export declare function providerInScope(contract: ServiceContract, scopeKey: string | symbol | null): ResolvedProvider | null;",
       "export declare function resolveProvider(contract: ServiceContract, scopeKey: string | symbol | null, scopeAncestors: (key: string | symbol | null) => Array<string | symbol>): ResolvedProvider | null;",
+      "export declare function assertCallerAndInternalAccess({ serviceName, contract, callerPluginId, caller }: {",
+      "serviceName: string;",
+      "contract: ServiceContract;",
+      "callerPluginId: string;",
+      "caller: CallerRecord | undefined;",
+      "}): void;",
       "export declare function assertServiceAccess({ serviceName, contract, callerPluginId, providerId, caller, declaredDeps, grantedPerms }: {",
       "serviceName: string;",
       "contract: ServiceContract;",

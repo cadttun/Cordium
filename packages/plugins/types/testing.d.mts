@@ -42,7 +42,7 @@ export declare function makePluginManifest(overrides: Partial<Record<string, any
  *
  * @example
  * const mod = writePluginModule(makePluginManifest({ id: 'plug.a' }));
- * try { await loadPlugins({ entries: [{ path: mod.path }] }); } finally { mod.cleanup(); }
+ * try { await loadPlugins(host, [{ module: mod.path }]); } finally { mod.cleanup(); }
  */
 export declare function writePluginModule(manifest: Record<string, any>, options?: {
     body?: string;

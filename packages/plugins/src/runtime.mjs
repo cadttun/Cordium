@@ -15,7 +15,8 @@ import {
   // 选项对象：null ⇒ 不传；非普通对象 ⇒ 带码拒绝
   readOptions,
   // ★ 快照失败时的报文要用它（错误路径上的取值工具：对抛错的 getter / Proxy 也不会再抛）
-  describeError
+  describeError,
+  describeValue
 } from '@cordium/kernel/internal';
 
 // ★ manifest 的版本格式门由内核 `isValidSemVer`（严格规范形式）承担，本层**不再自持正则**。
@@ -146,37 +147,17 @@ function isValidVersionField(value, field, label, issues) {
 // 本层不再保留自己的比较函数。
 //   并使用它，而不是在插件层重写。
 
-/**
- * 校验并归一化**插件描述符层**的 manifest。
- *
- * 入参是调用方自报的原始输入（形状未校验），故不写成具体类型；本函数负责判成 `PluginDescriptor`。
- *
- * @param {unknown} input 原始 manifest（形状未校验）
- * @param {object} [options]
- * @param {string} [options.apiVersion]
- * @returns {PluginDescriptor} 白名单重建后的归一化 manifest
- * @throws {CordiumError} 非法时抛 `invalid_manifest`
- */
-export function validatePluginManifest(input, options) {
-  const { apiVersion = PLUGIN_API_VERSION } = readOptions(options, 'validatePluginManifest', ['apiVersion']);
+/** @returns {Record<string, any>} */
+function snapshotManifestInput(input) {
   assert(input && typeof input === 'object', 'plugin manifest is required');
-  // ★★★ 入口快照：**先把顶层字段读一次落成普通对象，之后全程只看这份快照**。
-  //
-  //   此前本函数直接反复读 `input.x`（config 被读 **7 次**），于是有两个后果，
-  //   都是「判据与判据的使用之间隔着可再读一次的输入」这一形状：
-  //     ① **TOCTOU**：带 getter 的 manifest 可以让第 1 次读返回合法值、第 7 次读返回别的值 ——
-  //        实测 `config` 前 6 读给 `{a:1}`、第 7 读给 `[1,2]`，最终落库的是**数组**，
-  //        突破了「config 必须是普通对象（非数组）」这道门；
-  //     ② **裸错误**：getter 抛错时 `code === undefined` 漏给调用方，
-  //        而本层对外承诺「只抛带码错误」。
-  //
-  //   ⇒ 快照一次，两个问题一起关掉。内核层 `validateManifest` 早已是这个写法，本层此前漏了。
-  let m;
-  // 上面已断言 input 是对象；这里把它读成键值视图做快照（形状未校验，只取顶层自有可枚举键）
-  try { m = { .../** @type {Record<string, unknown>} */ (input) }; } catch (err) {
+  try { return { .../** @type {Record<string, unknown>} */ (input) }; } catch (err) {
     throw new CordiumError(ErrorCode.INVALID_MANIFEST,
       `plugin manifest could not be read: ${describeError(err)}`, { cause: err });
   }
+}
+
+/** @returns {PluginDescriptor} */
+function validateManifestSnapshot(m, apiVersion) {
   // ★★ 从这里开始**收集问题**而不是逐条抛 —— 见 ManifestIssues 的注释。
   //    收集期间不产生任何副作用；下方 throwIfAny() 仍以同一个码一次性报出。
   const issues = new ManifestIssues();
@@ -212,13 +193,13 @@ export function validatePluginManifest(input, options) {
   //   表现是「最严格的意图落成最宽松的行为且无报错」（与内核层 access 级别同一个坑）。
   //   ⚠️ 只在【显式传值】时校验：缺省 ⇒ 走下面的默认值，不报错。
   if (!(m.kind === undefined || m.kind === null || isValidPluginKind(m.kind))) {
-    issues.add('kind', `plugin kind is invalid: ${String(m.kind)} (expected one of: ${PLUGIN_KIND_VALUES.join(', ')})`);
+    issues.add('kind', `plugin kind is invalid: ${describeValue(m.kind)} (expected one of: ${PLUGIN_KIND_VALUES.join(', ')})`);
   }
   // ★ 激活时机成员校验 —— 与内核层同一口径（拼错值若静默落成 eager，
   //   表现是「作者以为按需、实际启动即跑」，且零报错）。
   if (!(m.activation === undefined || m.activation === null || isValidActivationPolicy(m.activation))) {
     issues.add('activation',
-      `plugin activation is invalid: ${String(m.activation)} (expected one of: ${ACTIVATION_POLICY_VALUES.join(', ')})`);
+      `plugin activation is invalid: ${describeValue(m.activation)} (expected one of: ${ACTIVATION_POLICY_VALUES.join(', ')})`);
   }
   // ★★ 严格性门（**本层特有，刻意保留**）：列表类字段必须是数组、且不得含空串/重复项。
   //    真正的**规范化**（裁剪空白 / 去重 / 依赖映射归一）已抽到内核层共享实现 ——
@@ -276,6 +257,28 @@ export function validatePluginManifest(input, options) {
 }
 
 /**
+ * 校验并归一化**插件描述符层**的 manifest。
+ *
+ * 入参是调用方自报的原始输入（形状未校验），故不写成具体类型；本函数负责判成 `PluginDescriptor`。
+ *
+ * @param {unknown} input 原始 manifest（形状未校验）
+ * @param {object} [options]
+ * @param {string} [options.apiVersion]
+ * @returns {PluginDescriptor} 白名单重建后的归一化 manifest
+ * @throws {CordiumError} 非法时抛 `invalid_manifest`
+ */
+export function validatePluginManifest(input, options) {
+  const { apiVersion = PLUGIN_API_VERSION } = readOptions(options, 'validatePluginManifest', ['apiVersion']);
+  const snapshot = snapshotManifestInput(input);
+  try {
+    return validateManifestSnapshot(snapshot, apiVersion);
+  } catch (err) {
+    if (err instanceof CordiumError) throw err;
+    throw new CordiumError(ErrorCode.INVALID_MANIFEST, `plugin manifest is malformed: ${describeError(err)}`, { cause: err });
+  }
+}
+
+/**
  * ★ 同 `validatePluginManifest`，另返回白名单重建丢掉的字段。
  *
  * 为什么是新入口而不是改返回形状：`validatePluginManifest` 的返回值已定稿，改它是破坏性变更；
@@ -288,7 +291,14 @@ export function validatePluginManifest(input, options) {
  * @returns {{ manifest: PluginDescriptor, diagnostic: object|null }}
  */
 export function validatePluginManifestDetailed(input, options) {
-  const manifest = validatePluginManifest(input, options);
-  // input 已过 validatePluginManifest（必为对象）⇒ 读成键值视图比对丢字段
-  return { manifest, diagnostic: diffManifestFields('plugin', /** @type {Record<string, unknown>} */ (input), manifest, manifest.id) };
+  const { apiVersion = PLUGIN_API_VERSION } = readOptions(options, 'validatePluginManifestDetailed', ['apiVersion']);
+  const snapshot = snapshotManifestInput(input);
+  let manifest;
+  try {
+    manifest = validateManifestSnapshot(snapshot, apiVersion);
+  } catch (err) {
+    if (err instanceof CordiumError) throw err;
+    throw new CordiumError(ErrorCode.INVALID_MANIFEST, `plugin manifest is malformed: ${describeError(err)}`, { cause: err });
+  }
+  return { manifest, diagnostic: diffManifestFields('plugin', snapshot, manifest, manifest.id) };
 }

@@ -67,6 +67,11 @@ export function staticUnresolved(plugins, manifest) {
 export function dependencyGraph(plugins) {
   const edges = new Map();
   for (const [id, record] of plugins.entries()) {
+    // 与 resolveTopologicalOrder 对齐：被用户显式停用的插件不参与装配，避免在诊断里制造假环。
+    if (record.disabledByUser) {
+      edges.set(id, []);
+      continue;
+    }
     const out = [];
     for (const [depId, range] of Object.entries(record.manifest.dependencies || {})) {
       const t = plugins.get(depId);
@@ -187,6 +192,40 @@ export function resolveTopologicalOrder(plugins) {
     throw new CordiumError(ErrorCode.CYCLIC_DEPENDENCY, `Cyclic dependency detected among plugins: ${remaining.join(', ')}`);
   }
   return result;
+}
+
+/**
+ * 判定把 `id` 的清单替换为 `manifest` 后，是否会沿着必需依赖或版本满足的可选依赖形成环。
+ * 与 `orderingEdges` / `dependencyGraph` 共用同一边集口径，但不豁免 `disabledByUser`（避免埋下重新启用后才暴露的环）。
+ * @param {PluginTable} plugins
+ * @param {string} id
+ * @param {PluginManifest} manifest
+ * @returns {boolean}
+ */
+export function hasCycleWithReplacement(plugins, id, manifest) {
+  const versionOf = (pid) => (pid === id ? manifest.version : plugins.get(pid)?.manifest.version);
+  const outOf = (m) => {
+    const out = [];
+    for (const depId of Object.keys(m.dependencies || {})) {
+      if (plugins.has(depId)) out.push(depId);
+    }
+    for (const [depId, range] of Object.entries(m.optionalDependencies || {})) {
+      const ver = versionOf(depId);
+      if (ver !== undefined && satisfiesSemVer(ver, range)) out.push(depId);
+    }
+    return out;
+  };
+  const seen = new Set();
+  const stack = outOf(manifest);
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (cur === id) return true;
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    const rec = plugins.get(cur);
+    if (rec) for (const next of outOf(rec.manifest)) stack.push(next);
+  }
+  return false;
 }
 
 /**

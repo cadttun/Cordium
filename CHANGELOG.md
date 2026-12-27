@@ -31,6 +31,21 @@
 - 大数字预发布标识符改用 BigInt 精确比较，避免不同版本被判为相等，导致依赖范围误放行或目录索引允许降级。
 - 冻结宿主持有的 scope 外壳，禁止通过重新定义 `active` 或覆盖清理方法绕过停用；内部私有状态与资源回收照常工作。
 - 复用同名派生上下文，避免反复调用 `ctx.scoped('parent').scoped('child')` 时持续积累子作用域的引用计数和释放回调。
+- `startIsolated` 在空闲池及出队微任务窗口内调用 `cancel(reason)` 现在能真正阻止环境启动并返回 `true`；运行期取消保留自定义 `reason`；`Worker` 显式传 `execArgv: []` 避免继承宿主的 `--input-type=module` 等启动参数；`process` 档 `fork()` 同步抛错统一转为 `isolated_call_failed`；`reachableBuffers` 加上节点上限；隔离失败的 `err.cause` 只保留清洗后的 DTO 字段（移除 `nonce` 与额外字段）。
+- `wrapServiceHandle` 为函数服务补上 `apply` / `construct` 陷阱（停用后拒绝调用，抛错与 Promise 拒绝统一套 `service_failed`）；访问器描述符的 `set` 改为只读拒绝；访问器 getter 抛错统一套 `service_failed`。
+- `measureValue` 补齐对对象键名长度、`Error`（`message` / `stack` / `cause` / `errors`）、`RegExp` 与 `Blob` 的计量，防止绕过日志与隔离在途字节预算。
+- `host.log('error', …)` 抓栈改为使用已字符串化的 `entry.message`，不再因 `Symbol` 或无原型对象抛裸 `TypeError` 并导致 `seq` 断号。
+- `loadPlugins` 回滚改为直接读取宿主内已注册插件的归一化依赖表，避免带空白依赖键的清单回滚残留或被失败条目的抛错 getter 中断；重复非字符串 `manifest.id` 不再抛裸 `TypeError`。
+- `boot()` 失败回滚时把本次新置为 `ready` 的懒插件退回 `discovered`；`#activateAllReady` 正确统计传递激活的懒依赖，避免首次 `dispatchAction` 误报 `action_not_found`。
+- `unregisterPlugin` 广播的 `from` 改为删除前的真实状态，不再对 `discovered` / `failed` 固定上报 `disabled`。
+- `replacePlugin` 的环检测纳入版本满足的 `optionalDependencies`，并在生命周期队列任务体内复验以挡住并发替换成环；`dependencyGraph` 与拓扑排序一致跳过 `disabledByUser`，避免诊断对活跃依赖方误报 `not_running`。
+- `declareServiceContract` 在幂等短路之后才把 `requiredPermission` 写入词表，并对显式传入的非字符串、空串或非法格式权限名直接抛 `invalid_permission`。
+- `ctx.once` 在订阅期校验 `listener` 为函数；`ctx.on` / `ctx.once` 的选项经 `readOptions` 校验（拒未知键与抛错 getter，同时仍强制覆盖 `global` / `scopeLabel` / `owner`）。
+- `copyDeepFrozen` 改用 `Object.defineProperty` 写键，保留 `ctx.manifest.optionalDependencies` 中的 `'__proto__'` 自有键。
+- `getService` 在解析提供者之前先检查调用方状态与 `internal` 契约，避免向未注册调用方或插件暴露 `no_provider`。
+- `reloadPlugin` / `watchPlugins` 校验 `force` 为布尔值与 `debounceMs` 上限；`freshHref` 改用 `URL` 保持 `#fragment`；`reloadPlugin` 兼容并发注销；`watchPlugins` 在大小写不敏感文件系统上忽略文件名大小写差异。
+- 统一补齐多处公开 API 非法输入下的带码错误：`ui-registry`（非字符串 `id` / `BigInt` `type`）、`EffectScope.dispose(key, null)`、`MessageChannel.declareScope` 注册 symbol 父键、`validateManifest` / `validatePluginManifestDetailed` 入口单次快照避免 Proxy 二次读取、`validatePluginManifest` 兜底异常转换、`callWithTimeout` 的 `args` / `pluginId` 校验、`toModuleHref` 对 `URL` 对象的协议限制。
+- 修复 `type-surface.test.mjs` 注释泄漏检查未实际遍历 `@cordium/plugins` 的问题，并同步修正 `PLUGIN_GUIDE.md` 与 `packages/plugins/src/testing.mjs` 的过时描述。
 
 ## [0.7.0] - 2026-10-21
 

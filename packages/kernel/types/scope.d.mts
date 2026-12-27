@@ -88,10 +88,9 @@ export declare class EffectScope {
      *   `await scope.dispose()` 可能在你以为"已经清干净"时其实第一次还没跑完。
      *
      * @param {symbol | null} releaseKey 释放令牌（宿主持有的 `#releaseKey`；插件传 `null`）
-     * @param {object} [options]
-     * @param {number} [options.timeoutMs=0] 释放回调的等待上限（0 = 不限）
+     * @param {{ timeoutMs?: number } | null} [options] `timeoutMs`: 释放回调的等待上限（0 = 不限）
      */
-    dispose(releaseKey: symbol | null, { timeoutMs }?: {
+    dispose(releaseKey: symbol | null, options?: {
         timeoutMs?: number;
-    }): any;
+    } | null): any;
 }

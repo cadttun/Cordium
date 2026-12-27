@@ -311,7 +311,15 @@ function copyDeepFrozen(value, seen = new WeakMap()) {
   if (seen.has(value)) return seen.get(value);
   const out = Array.isArray(value) ? [] : {};
   seen.set(value, out);
-  for (const [key, v] of dataEntries(value)) out[key] = copyDeepFrozen(v, seen);
+  for (const [key, v] of dataEntries(value)) {
+    if (Array.isArray(out) && key === 'length') continue;
+    Object.defineProperty(out, key, {
+      value: copyDeepFrozen(v, seen),
+      enumerable: true,
+      writable: true,
+      configurable: true
+    });
+  }
   return Object.freeze(out);
 }
 
@@ -387,6 +395,8 @@ function backingBuffer(v) {
 function leafBytes(v, seen) {
   if (typeof v === 'string') return v.length;
   if (v === null || typeof v !== 'object') return 8;
+  if (typeof Blob !== 'undefined' && v instanceof Blob) return v.size;
+  if (v instanceof RegExp) return v.source.length + v.flags.length + 16;
   const buffer = backingBuffer(v);
   if (buffer === null) return null;
   if (seen.has(buffer)) return 0;
@@ -395,17 +405,28 @@ function leafBytes(v, seen) {
 }
 
 /**
- * 把容器的子项交给 push；push 返回 false（到上限）时立即停。返回是否完整展开。
+ * 把容器的子项交给 push；push 或 addBytes 返回 false（到上限）时立即停。返回是否完整展开。
  * ★ 故意写成三段直接循环，不抽成生成器 `childrenOf`：每次 ctx.log 都走这里，
  *   实测生成器版慢 2～5 倍（Node 20 / 24，小对象到 1 万节点），换来的只是复杂度分数好看。
  */
-function pushChildren(v, push) {
+function pushChildren(v, push, addBytes) {
   if (v instanceof Map) {
     for (const [k, x] of v) if (!push(k) || !push(x)) return false;
   } else if (v instanceof Set || Array.isArray(v)) {
     for (const x of v) if (!push(x)) return false;
   } else {
-    for (const k in v) if (Object.hasOwn(v, k) && !push(v[k])) return false;
+    if (v instanceof Error) {
+      if (typeof v.message === 'string' && !push(v.message)) return false;
+      if (typeof v.stack === 'string' && !push(v.stack)) return false;
+      if ('cause' in v && !push(v.cause)) return false;
+      const errors = /** @type {{ errors?: unknown }} */ (v).errors;
+      if (Array.isArray(errors) && !push(errors)) return false;
+    }
+    for (const k in v) {
+      if (Object.hasOwn(v, k)) {
+        if (!addBytes(k.length) || !push(v[k])) return false;
+      }
+    }
   }
   return true;
 }
@@ -433,6 +454,10 @@ export function measureValue(value, { maxNodes, stopAtBytes = Infinity, stopAtTr
     stack.push(x);
     return true;
   };
+  const addBytes = n => {
+    bytes += n;
+    return bytes <= stopAtBytes;
+  };
   while (stack.length) {
     const v = stack.pop();
     nodes += 1;
@@ -444,7 +469,7 @@ export function measureValue(value, { maxNodes, stopAtBytes = Infinity, stopAtTr
         // ★ 只要「超没超」的调用方：大数组 / Map / Set 按容量一步判超，不逐项压栈
         //   （2 万元素数组：逐项压到上限约 100µs，按容量判 <0.1µs —— 合并前 exceedsBudget 就是这么做的）
         if (stopAtTruncate && stack.length + nodes + containerSize(v) > maxNodes) return { bytes, truncated: true };
-        if (!pushChildren(v, push)) {
+        if (!pushChildren(v, push, addBytes)) {
           if (stopAtTruncate) return { bytes, truncated: true };
           truncated = true;
         }

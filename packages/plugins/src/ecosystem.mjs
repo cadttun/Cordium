@@ -8,7 +8,7 @@ import { diagnosticSink } from './diagnostic-sink.mjs';
 //   现改为依赖【零依赖的中立模块】，依赖方向回到稳定侧（SDP / DIP）。
 //   现经 internal.mjs 取（它只依赖 types / semver-api / errors / host-util 等中立模块，同样不牵 host.mjs）。
 // ★★ 与两套 manifest schema 共用同一份【依赖归一化】实现（依赖方向 plugins → kernel，全仓已存在）。
-import { satisfiesSemVer, normalizeDependencyMap, CordiumError, ErrorCode, MAX_TIMER_MS, readOptions, runWithTimeout } from '@cordium/kernel/internal';
+import { satisfiesSemVer, normalizeDependencyMap, CordiumError, ErrorCode, MAX_TIMER_MS, readOptions, runWithTimeout, describeValue } from '@cordium/kernel/internal';
 
 // 能力词表属于上层应用，不在 cordium（已删除 `PERMITTED_CAPABILITIES` / `checkPluginPermission`，见 design/removed-apis.md §7 / §8）
 
@@ -199,12 +199,18 @@ function topologicalOrder(candidateIds, allMap) {
  */
 export async function callWithTimeout(fn, args = [], options) {
   const { timeoutMs = 3000, pluginId = 'unknown' } = readOptions(options, 'callWithTimeout', ['timeoutMs', 'pluginId']);
+  if (typeof pluginId !== 'string') {
+    throw new CordiumError(ErrorCode.INVALID_ARGUMENT, `callWithTimeout: pluginId must be a string, got ${describeValue(pluginId)}`);
+  }
   if (typeof fn !== 'function') {
     throw new CordiumError(ErrorCode.INVALID_ARGUMENT, 'callWithTimeout: fn must be a function', { pluginId });
   }
+  if (args === null || typeof args === 'string' || typeof args?.[Symbol.iterator] !== 'function') {
+    throw new CordiumError(ErrorCode.INVALID_ARGUMENT, 'callWithTimeout: args must be an iterable (e.g. an array)', { pluginId });
+  }
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMER_MS) {
     throw new CordiumError(ErrorCode.INVALID_TIMEOUT,
-      `callWithTimeout: timeoutMs must be a finite number in (0, ${MAX_TIMER_MS}], got ${String(timeoutMs)}`,
+      `callWithTimeout: timeoutMs must be a finite number in (0, ${MAX_TIMER_MS}], got ${describeValue(timeoutMs)}`,
       { pluginId }
     );
   }

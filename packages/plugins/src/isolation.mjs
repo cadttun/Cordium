@@ -55,7 +55,7 @@ import { availableParallelism, totalmem } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { CordiumError, ErrorCode, MAX_TIMER_MS, describeValue, describeError, readOptions, firstFrame } from '@cordium/kernel/internal';
 import { toModuleHref } from './module-href.mjs';
-import { payloadBytes } from './payload.mjs';
+import { payloadBytes, PAYLOAD_SCAN_NODES } from './payload.mjs';
 
 const RUNNER = fileURLToPath(new URL('./isolation-runner.mjs', import.meta.url));
 const MODES = ['worker', 'process'];
@@ -72,26 +72,53 @@ const MODES = ['worker', 'process'];
  * 遇 `ArrayBuffer` 记它自己，遇 TypedArray / DataView 取 `.buffer`。防环 + 有界（同 payloadBytes 的考虑）。
  *
  * @param {unknown} args
- * @returns {Set<ArrayBuffer>}
+ * @returns {{ buffers: Set<ArrayBuffer>, truncated: boolean }}
  */
 function reachableBuffers(args) {
   const out = new Set();
   const seen = new Set();
   const stack = [args];
+  let visited = 0;
+  let truncated = false;
   while (stack.length > 0) {
+    if (visited >= PAYLOAD_SCAN_NODES) { truncated = true; break; }
+    visited += 1;
     const v = stack.pop();
     if (v === null || typeof v !== 'object') continue;
     if (seen.has(v)) continue;
     seen.add(v);
     if (v instanceof ArrayBuffer) { out.add(v); continue; }
     if (ArrayBuffer.isView(v)) { out.add(v.buffer); continue; }
-    if (v instanceof Map) { for (const [k, val] of v) stack.push(k, val); continue; }
-    if (v instanceof Set) { for (const val of v) stack.push(val); continue; }
-    if (Array.isArray(v)) { for (const item of v) stack.push(item); continue; }
+    if (v instanceof Map) {
+      for (const [k, val] of v) {
+        if (stack.length + visited >= PAYLOAD_SCAN_NODES) { truncated = true; break; }
+        stack.push(k, val);
+      }
+      continue;
+    }
+    if (v instanceof Set) {
+      for (const val of v) {
+        if (stack.length + visited >= PAYLOAD_SCAN_NODES) { truncated = true; break; }
+        stack.push(val);
+      }
+      continue;
+    }
+    if (Array.isArray(v)) {
+      for (const item of v) {
+        if (stack.length + visited >= PAYLOAD_SCAN_NODES) { truncated = true; break; }
+        stack.push(item);
+      }
+      continue;
+    }
     // 普通对象：只看自有可枚举值（与结构化克隆一致）；怪对象（抛错的 getter / Proxy）跳过
-    try { for (const key of Object.keys(v)) stack.push(v[key]); } catch { /* 跳过不可读对象 */ }
+    try {
+      for (const key of Object.keys(v)) {
+        if (stack.length + visited >= PAYLOAD_SCAN_NODES) { truncated = true; break; }
+        stack.push(v[key]);
+      }
+    } catch { /* 跳过不可读对象 */ }
   }
-  return out;
+  return { buffers: out, truncated };
 }
 
 // ════════════════ 并发与内存闸 ════════════════
@@ -309,11 +336,13 @@ export function startIsolated(module, exportName = 'default', args = [], options
   //   本仓口径：越界 / 拼错的输入必须响亮。可达 = 出现在 args 里（含数组 / 对象 / Map / Set 内，
   //   或作为 TypedArray / DataView 的 .buffer）。只在真的传了 transfer 时才遍历（零 transfer 零开销）。
   if (transfer.length > 0) {
-    const reachable = reachableBuffers(args);
+    const { buffers: reachable, truncated } = reachableBuffers(args);
     if (transfer.some(b => !reachable.has(b))) {
       throw new CordiumError(ErrorCode.INVALID_ARGUMENT,
-        'callIsolated: every transfer entry must appear in args — an ArrayBuffer not reachable from args '
-        + 'would be detached without ever reaching the worker (silent data loss)', { pluginId });
+        truncated
+          ? `callIsolated: transfer check exceeded scan limit (${PAYLOAD_SCAN_NODES} nodes) before locating all transfer entries`
+          : 'callIsolated: every transfer entry must appear in args — an ArrayBuffer not reachable from args '
+            + 'would be detached without ever reaching the worker (silent data loss)', { pluginId });
     }
   }
   if (!Number.isSafeInteger(maxMemoryMb) || maxMemoryMb < 16) {
@@ -350,7 +379,7 @@ export function startIsolated(module, exportName = 'default', args = [], options
   const spawn = mode === 'worker'
     ? () => {
         let w;
-        try { w = new Worker(RUNNER, { workerData: request, transferList: transfer, stdout: false, stderr: false, resourceLimits: { maxOldGenerationSizeMb: maxMemoryMb } }); } catch (err) { throw spawnFailed(err); }
+        try { w = new Worker(RUNNER, { workerData: request, transferList: transfer, execArgv: [], stdout: false, stderr: false, resourceLimits: { maxOldGenerationSizeMb: maxMemoryMb } }); } catch (err) { throw spawnFailed(err); }
         return { channel: w, kill: () => w.terminate() };
       }
     : () => {
@@ -358,7 +387,12 @@ export function startIsolated(module, exportName = 'default', args = [], options
         const execArgv = [PERMISSION_FLAG, `--max-old-space-size=${maxMemoryMb}`, ...reads.map(p => `--allow-fs-read=${p}`), ...allowFsWrite.map(p => `--allow-fs-write=${p}`)];
         // ★ serialization: 'advanced' —— fork 默认走 JSON：Map / TypedArray 变普通对象、Date 变字符串、
         //   undefined 变 null、BigInt 直接抛（实测）。advanced 即结构化克隆，与 worker 档同一语义。
-        const c = fork(RUNNER, [], { execArgv, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {}, serialization: 'advanced' });
+        let c;
+        try {
+          c = fork(RUNNER, [], { execArgv, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {}, serialization: 'advanced' });
+        } catch (err) {
+          throw spawnFailed(err);
+        }
         // ⚠️ `c.kill()` 返回 boolean，`await` 是**空操作** —— 本档**不等子进程真退出**就归还并发槽
         //   （worker 档的 `w.terminate()` 返回 Promise，会等）。Windows 上无差别（`TerminateProcess`
         //   无条件）；POSIX 上目标若接管了 `SIGTERM` 则收不掉。详见文件头「三道闸」②。
@@ -375,8 +409,11 @@ export function startIsolated(module, exportName = 'default', args = [], options
   reserve(bytes, pluginId);
   /** @type {{channel: any, kill: any} | null} 已起的环境（取消时要真的收掉它） */
   let running = null;
-  /** @type {null | (() => void)} 唤醒「运行中被取消」的等待者 */
+  /** @type {null | ((why: string) => void)} 唤醒「运行中被取消」的等待者 */
   let abortRunning = null;
+  let settled = false;
+  let cancelled = false;
+  let cancelReason = null;
   const op = {
     /** @type {Promise<any>} */
     promise: /** @type {any} */ (null),
@@ -385,17 +422,30 @@ export function startIsolated(module, exportName = 'default', args = [], options
      *   **不接受 pluginId 这类可伪造的身份参数**。语义与 `timeoutMs` 一致：收掉隔离环境。
      *
      * 两个阶段都能取消：
-     *   · **排队中** ⇒ 直接从队列摘掉，**一格 CPU 都没花**（这是取消价值最大的情形）；
+     *   · **排队中 / 启动前** ⇒ 直接摘除或跳过 spawn，**一格 CPU 都没花**（这是取消价值最大的情形）；
      *   · **运行中** ⇒ 收掉 worker / 子进程。
      *
      * @param {string} [reason] 只进报文，不参与判定
      * @returns {boolean} true = 这次调用确实被取消了；false = 它已经结束了（成功 / 失败 / 超时 / 取消过）
      */
     cancel: (reason = 'cancelled by caller') => {
+      if (settled || cancelled) return false;
+      const why = describeValue(reason);
       if (slot.cancel(new CordiumError(ErrorCode.CALL_CANCELLED,
-        `Plugin '${pluginId}' isolated call cancelled while queued (${reason})`, { pluginId }))) return true;
-      if (abortRunning) { abortRunning(); return true; }
-      return false;
+        `Plugin '${pluginId}' isolated call cancelled while queued (${why})`, { pluginId }))) {
+        cancelled = true;
+        settled = true;
+        return true;
+      }
+      if (abortRunning) {
+        cancelled = true;
+        settled = true;
+        abortRunning(why);
+        return true;
+      }
+      cancelled = true;
+      cancelReason = why;
+      return true;
     }
   };
   const slot = acquire();
@@ -403,21 +453,27 @@ export function startIsolated(module, exportName = 'default', args = [], options
     try {
       await slot.promise;
       try {
+        if (cancelled) {
+          throw new CordiumError(ErrorCode.CALL_CANCELLED,
+            `Plugin '${pluginId}' isolated call cancelled before start (${cancelReason})`, { pluginId });
+        }
         // ★ 运行阶段的取消：`awaitReply` 里挂一个「被取消」的出口，
         //   它与超时走**同一套收尾**（终止环境 + 释放槽），只是错误码不同。
         running = spawn();
         return await awaitReply(running, { mode, timeoutMs, pluginId, nonce }, (fire) => {
           // ★ 一次性：触发后立刻摘掉，否则**重复取消**会一直返回 true
           //   （对被取消过的调用谎称「我又取消了一次」）。实测会红。
-          abortRunning = () => { abortRunning = null; fire(); };
+          abortRunning = (why) => { abortRunning = null; fire(why); };
         });
       } finally {
         // ★★ 必须清空 —— 否则调用结束后 `cancel()` 仍会命中上一轮的 abort 出口，
         //   对一个**已经结束**的调用返回 true（谎报「我把它取消了」）。实测会红。
         abortRunning = null;
+        settled = true;
         release();
       }
     } finally {
+      settled = true;
       pendingBytes -= bytes;
     }
   })();
@@ -468,9 +524,10 @@ async function awaitReply({ channel, kill }, { mode, timeoutMs, pluginId, nonce 
       // ★ 取消出口：与超时**共用** finally 的清理（清 timer / 摘监听 / kill）。
       //   `settled` 防重复拒绝 —— 取消与真回包可能同时到达（竞态），
       //   先到的那方赢，后到的必须被丢弃而不是当成协议错误。
-      if (onAbort) onAbort(() => {
+      if (onAbort) onAbort((why) => {
+        const suffix = why ? `; ${why}` : '';
         reject(new CordiumError(ErrorCode.CALL_CANCELLED,
-          `Plugin '${pluginId}' isolated call cancelled (${mode} terminated)`, { pluginId }));
+          `Plugin '${pluginId}' isolated call cancelled (${mode} terminated${suffix})`, { pluginId }));
       });
       // ★ 用 on + 手动摘除，不用 once：隔离内代码自己发的（无 / 错 nonce）消息可能先到，
       //   一旦被 once 消费掉，真回包来了就没人接、只能等超时。nonce 不匹配的一律忽略。
@@ -493,10 +550,17 @@ async function awaitReply({ channel, kill }, { mode, timeoutMs, pluginId, nonce 
         //   进程内那两条路径（action / service）的 cause 同样是活体 Error（对象没跨过边界）。
         // ⚠️ 安全：只搬运已清洗的原始字符串，**绝不把 wire 上的对象引用挂成 cause**
         //   （vm2 CVE-2026-47686：未清洗的 `Error.cause` 可遍历到宿主对象 ⇒ 沙箱逃逸 RCE）。
-        const at = firstFrame(msg?.stack);
+        const cleanCause = {
+          ok: false,
+          name: typeof msg?.name === 'string' ? msg.name : 'Error',
+          code: typeof msg?.code === 'string' ? msg.code : null,
+          message: typeof msg?.message === 'string' ? msg.message : '',
+          stack: typeof msg?.stack === 'string' ? msg.stack.slice(0, 4096) : null
+        };
+        const at = firstFrame(cleanCause.stack);
         reject(new CordiumError(ErrorCode.ISOLATED_CALL_FAILED,
-          `Plugin '${pluginId}' isolated call failed: ${msg?.name ?? 'Error'}${msg?.code ? ` [${msg.code}]` : ''}: ${msg?.message ?? ''}${at ? ` (at ${at})` : ''}`,
-          { pluginId, cause: msg }));
+          `Plugin '${pluginId}' isolated call failed: ${cleanCause.name}${cleanCause.code ? ` [${cleanCause.code}]` : ''}: ${cleanCause.message}${at ? ` (at ${at})` : ''}`,
+          { pluginId, cause: cleanCause }));
       };
       channel.on('message', onMessage);
       channel.once('error', err => reject(new CordiumError(ErrorCode.ISOLATED_CALL_FAILED,

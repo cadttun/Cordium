@@ -67,6 +67,15 @@ export declare function orderingEdges(plugins: PluginTable, id: string, manifest
  */
 export declare function resolveTopologicalOrder(plugins: PluginTable): string[];
 /**
+ * 判定把 `id` 的清单替换为 `manifest` 后，是否会沿着必需依赖或版本满足的可选依赖形成环。
+ * 与 `orderingEdges` / `dependencyGraph` 共用同一边集口径，但不豁免 `disabledByUser`（避免埋下重新启用后才暴露的环）。
+ * @param {PluginTable} plugins
+ * @param {string} id
+ * @param {PluginManifest} manifest
+ * @returns {boolean}
+ */
+export declare function hasCycleWithReplacement(plugins: PluginTable, id: string, manifest: PluginManifest): boolean;
+/**
  * 断言插件的**必需依赖**此刻都是 ACTIVE（缺 / 版本不符 / 未激活各报各的码）。
  * @param {PluginTable} plugins
  * @param {string} pluginId

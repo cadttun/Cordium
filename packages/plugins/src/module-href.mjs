@@ -14,7 +14,11 @@ import { CordiumError, ErrorCode, describeValue } from '@cordium/kernel/internal
  * @returns {string}
  */
 export function toModuleHref(module, where) {
-  if (module instanceof URL) return module.href;
+  if (module instanceof URL) {
+    if (module.protocol === 'file:' || module.protocol === 'data:') return module.href;
+    throw new CordiumError(ErrorCode.INVALID_ARGUMENT,
+      `${where} URL protocol must be file: or data:, got '${module.protocol}'`);
+  }
   if (typeof module === 'string' && /^(?:file|data):/.test(module)) return module;
   if (typeof module === 'string' && path.isAbsolute(module)) return pathToFileURL(module).href;
   throw new CordiumError(ErrorCode.INVALID_ARGUMENT,

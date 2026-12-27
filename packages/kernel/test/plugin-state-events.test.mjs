@@ -85,7 +85,7 @@ test('★ 注册与移除同样可见（from / to 为 null 表示不在表里）
   assert.equal(seen.at(-1).revision, host.getDiagnostics().revision, '★ 载荷的 revision 与快照对得上账');
 
   await host.unregisterPlugin('p.late');
-  assert.deepEqual(shape(seen.at(-1)), { id: 'p.late', from: 'disabled', to: null }, '★ 移出插件表同样要通知');
+  assert.deepEqual(shape(seen.at(-1)), { id: 'p.late', from: 'discovered', to: null }, '★ 移出插件表同样要通知，且 from 必须是删除前的真实状态');
 });
 
 test('★ 按需激活的 ready 迁移也可见（装配层要能显示「等触发」）', async () => {
