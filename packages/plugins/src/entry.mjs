@@ -5,8 +5,10 @@
  * 每个函数都带 `fn`（调用方公开函数名）用作报错前缀，报文里点名是哪个入口出的错。
  */
 import { CordiumError, ErrorCode, describeError, MAX_TIMER_MS, deepFreeze } from '@cordium/kernel/internal';
-import { toModuleHref } from './module-href.mjs';
-import { locateSyntaxError } from './syntax-location.mjs';
+import { toModuleHref, normalizeAllowedProtocols } from '#module-href';
+import { locateSyntaxError } from '#syntax-location';
+
+export { normalizeAllowedProtocols };
 
 const ENTRY_KEYS = new Set(['module', 'config', 'disabled', 'group', 'lifecycleTimeoutMs']);
 
@@ -14,8 +16,9 @@ const ENTRY_KEYS = new Set(['module', 'config', 'disabled', 'group', 'lifecycleT
  * 校验并规范化一个清单条目。
  * @param {any} entry
  * @param {string} where 报错前缀，如 `loadPlugins: entries[0]`
+ * @param {{ allowedProtocols?: readonly string[] | null }} [options]
  */
-export function normalizeEntry(entry, where) {
+export function normalizeEntry(entry, where, options) {
   const fail = msg => new CordiumError(ErrorCode.INVALID_ARGUMENT, `${where} ${msg}`);
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw fail('must be an object');
   const unknown = Object.keys(entry).filter(k => !ENTRY_KEYS.has(k));
@@ -40,7 +43,7 @@ export function normalizeEntry(entry, where) {
     throw new CordiumError(ErrorCode.INVALID_ARGUMENT, `${where} config must be structured-cloneable`, { cause: err });
   }
   const config = deepFreeze(cloned);
-  return { href: toModuleHref(entry.module, `${where}.module`), config, disabled: entry.disabled === true, group: entry.group ?? null, lifecycleTimeoutMs: t };
+  return { href: toModuleHref(entry.module, `${where}.module`, options), config, disabled: entry.disabled === true, group: entry.group ?? null, lifecycleTimeoutMs: t };
 }
 
 function pluginShape(mod, href, fn) {

@@ -18,6 +18,16 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-27
+
+> 相对 `0.7.0`：**纯新增**（原型方法 +1：`host.getPluginState`；`@cordium/plugins` 新增 `"browser"` 条件内部导入映射与 `loadPlugins` 可选 `allowedProtocols` 选项），**删除 0、破坏性变更 0** ⇒ 按 SemVer 升 `minor`。
+
+### Added
+
+- `CordiumHost.prototype.getPluginState(pluginId)`：O(1) 读取单个插件的轻量只读运行态快照（冻结的 `{ id, state, error, activationMs, counters }`，未注册返回 `null`），避免为单插件状态查询深拷贝并冻结整份 `getDiagnostics()` 快照。
+- `@cordium/plugins` 新增原生 `"browser"` 条件内部导入映射（`#module-href` 与 `#syntax-location`）：浏览器与嵌入 WebView 环境下 `loader` 链零 `node:*` 依赖，默认放行 `http:` / `https:` / `data:` / `blob:` 及安全的 `globalThis.location.protocol`（拒绝 `file:` 与危险协议），`locateSyntaxError` 退化为返回 `Promise.resolve(null)`。
+- `loadPlugins` 新增可选 `allowedProtocols` 选项（如 `['app:']`），用于显式放行自定义协议的模块 URL（空清单时也做协议校验，非法或被禁协议抛 `invalid_argument`）。
+
 ### Changed
 
 - 生命周期超时报文在同一插件后面还有排队的启停请求时追加一句提示（排了几个、钩子在等它们就是在等自己、超时后钩子仍在跑）；错误码与 `details` 不变。排查「钩子里 `await` 本插件启停请求」这类死锁用。

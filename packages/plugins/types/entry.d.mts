@@ -1,9 +1,14 @@
+import { normalizeAllowedProtocols } from '#module-href';
+export { normalizeAllowedProtocols };
 /**
  * 校验并规范化一个清单条目。
  * @param {any} entry
  * @param {string} where 报错前缀，如 `loadPlugins: entries[0]`
+ * @param {{ allowedProtocols?: readonly string[] | null }} [options]
  */
-export declare function normalizeEntry(entry: any, where: string): {
+export declare function normalizeEntry(entry: any, where: string, options?: {
+    allowedProtocols?: readonly string[] | null;
+}): {
     href: string;
     config: any;
     disabled: boolean;

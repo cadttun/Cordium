@@ -23,7 +23,7 @@
  *   · 不调 `boot()`：何时启动由调用方决定（通常装配层 `await loadPlugins(...)` 后 `await host.boot()`）。
  */
 import { CordiumError, ErrorCode, readOptions, describeValue } from '@cordium/kernel/internal';
-import { normalizeEntry, loadOne, hostEntry, assertHost, defaultImport } from './entry.mjs';
+import { normalizeEntry, loadOne, hostEntry, assertHost, defaultImport, normalizeAllowedProtocols } from './entry.mjs';
 
 /**
  * 按清单加载并注册插件。
@@ -32,13 +32,15 @@ import { normalizeEntry, loadOne, hostEntry, assertHost, defaultImport } from '.
  * @param {ReadonlyArray<{ module: string|URL, config?: object, disabled?: boolean, group?: string, lifecycleTimeoutMs?: number }>} entries
  * @param {object} [options]
  * @param {(href: string) => Promise<any>} [options.importModule] 模块加载器（默认动态 `import`）；测试 / 打包场景可注入
+ * @param {readonly string[]} [options.allowedProtocols] 额外允许的模块 URL 协议（形如 `['app:']`），用于自定义协议宿主环境
  * @returns {Promise<Array<{ id: string, group: string|null, disabled: boolean }>>} 按清单顺序
  */
 export async function loadPlugins(host, entries, options) {
-  const { importModule = defaultImport } = readOptions(options, 'loadPlugins', ['importModule']);
+  const { importModule = defaultImport, allowedProtocols } = readOptions(options, 'loadPlugins', ['importModule', 'allowedProtocols']);
   assertLoadArgs(host, entries, importModule);
+  const extraProtocols = normalizeAllowedProtocols(allowedProtocols, 'loadPlugins: allowedProtocols');
   // ① 全部校验清单
-  const normalized = entries.map((e, i) => normalizeEntry(e, `loadPlugins: entries[${i}]`));
+  const normalized = entries.map((e, i) => normalizeEntry(e, `loadPlugins: entries[${i}]`, { allowedProtocols: extraProtocols }));
   // ② 全部加载模块（加载失败 ⇒ 一条都不注册）
   const loaded = [];
   for (const e of normalized) loaded.push({ ...e, plugin: await loadOne(e.href, importModule, 'loadPlugins') });

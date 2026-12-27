@@ -49,6 +49,36 @@ export type PluginCounters = {
  * @returns {PluginCounters}
  */
 export declare function freshCounters(since?: number): PluginCounters;
+export type PluginStateSnapshot = Readonly<{
+    id: string;
+    state: string;
+    error: string | null;
+    activationMs: number;
+    counters: Readonly<PluginCounters>;
+}>;
+/**
+ * @typedef {Readonly<{
+ *   id: string,
+ *   state: string,
+ *   error: string | null,
+ *   activationMs: number,
+ *   counters: Readonly<PluginCounters>
+ * }>} PluginStateSnapshot 单个插件的轻量只读运行态快照（`host.getPluginState` 返回）
+ */
+/**
+ * 单个插件的轻量运行态投影（O(1)，不拷贝 manifest、不建依赖图、不扫描全量日志）。
+ * 与 `pluginSnapshot` 共用同一份 `state` / `error` / `activationMs` / `counters` 派生口径。
+ *
+ * @param {string} id 记录的 id
+ * @param {{ state: string, error?: unknown, activationMs: number, counters: PluginCounters }} record
+ * @returns {PluginStateSnapshot}
+ */
+export declare function pluginStateSnapshot(id: string, record: {
+    state: string;
+    error?: unknown;
+    activationMs: number;
+    counters: PluginCounters;
+}): PluginStateSnapshot;
 /**
  * 插件记录的诊断投影（manifest 白名单 + 运行态 + 未满足依赖 + 派发计数）。
  *

@@ -27,7 +27,7 @@
  *       #touchRegistry #watchServiceForPlugin
  *   · 动作 / UI 贡献（委托 ActionRegistry / UIRegistry） — #registerAction dispatchAction dispatchActionAsHost
  *       #activateAllReady #registerUIContribution #unregisterUIContribution getUIContributions
- *   · 诊断快照 — watchRegistry getDiagnostics
+ *   · 诊断快照 — watchRegistry getPluginState getDiagnostics
  *
  * 篇幅较长的内部说明（设计理由、踩过的坑、实测记录）在同目录的 `host.notes.md`，
  * 源码原处留首句和 `详见 host.notes.md §N`；公开 API 的 JSDoc 与 typedef 仍在本文件（它们会进 `.d.mts`）。
@@ -61,7 +61,7 @@ import {
 } from './dependency-graph.mjs';
 import { resolveProvider, assertCallerAndInternalAccess, assertServiceAccess } from './service-resolution.mjs';
 import { formatFailure } from './failure-report.mjs';
-import { pluginSnapshot, serviceSnapshot, freshCounters } from './diagnostics-projection.mjs';
+import { pluginSnapshot, pluginStateSnapshot, serviceSnapshot, freshCounters } from './diagnostics-projection.mjs';
 // ★ 不读宿主状态的模块级函数已搬出（原样，零行为变化）
 import {
   freezeManifestForPlugin, snapshotDetails, copyLogEntry, MAX_TIMER_MS, describeValue, describeError, readOptions, runWithTimeout,
@@ -2346,6 +2346,19 @@ export class CordiumHost {
       throw new CordiumError(ErrorCode.INVALID_ARGUMENT, 'watchRegistry requires a function listener');
     }
     return this.#channel.subscribe(REGISTRY_CHANGE, listener, { scopeLabel: null, owner: HOST_CALLER });
+  }
+
+  /**
+   * O(1) 读取单个插件的轻量只读运行态快照（不拷贝 manifest、不建依赖图、不扫描日志）。
+   * 返回的对象及其 `counters` 均已冻结；未注册的插件 id 返回 `null`。
+   *
+   * @param {string} pluginId
+   * @returns {import('./diagnostics-projection.mjs').PluginStateSnapshot | null}
+   */
+  getPluginState(pluginId) {
+    assertStringArg('getPluginState', 'pluginId', pluginId);
+    const record = this.#plugins.get(pluginId);
+    return record ? pluginStateSnapshot(pluginId, record) : null;
   }
 
   /**

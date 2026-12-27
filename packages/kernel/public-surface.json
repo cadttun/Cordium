@@ -188,6 +188,7 @@
     "events",
     "getDiagnostics",
     "getInternalService",
+    "getPluginState",
     "getService",
     "getUIContributions",
     "hostVersion",

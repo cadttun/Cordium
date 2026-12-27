@@ -35,7 +35,11 @@
       "}): Promise<any>;"
     ],
     "entry.d.mts": [
-      "export declare function normalizeEntry(entry: any, where: string): {",
+      "import { normalizeAllowedProtocols } from '#module-href';",
+      "export { normalizeAllowedProtocols };",
+      "export declare function normalizeEntry(entry: any, where: string, options?: {",
+      "allowedProtocols?: readonly string[] | null;",
+      "}): {",
       "href: string;",
       "config: any;",
       "disabled: boolean;",
@@ -99,14 +103,24 @@
       "lifecycleTimeoutMs?: number;",
       "}>, options?: {",
       "importModule?: (href: string) => Promise<any>;",
+      "allowedProtocols?: readonly string[];",
       "}): Promise<Array<{",
       "id: string;",
       "group: string | null;",
       "disabled: boolean;",
       "}>>;"
     ],
+    "module-href.browser.d.mts": [
+      "export declare function normalizeAllowedProtocols(allowedProtocols: readonly string[] | null | undefined, where: string): string[];",
+      "export declare function toModuleHref(module: string | URL, where: string, options?: {",
+      "allowedProtocols?: readonly string[] | null;",
+      "}): string;"
+    ],
     "module-href.d.mts": [
-      "export declare function toModuleHref(module: string | URL, where: string): string;"
+      "export declare function normalizeAllowedProtocols(allowedProtocols: readonly string[] | null | undefined, where: string): string[];",
+      "export declare function toModuleHref(module: string | URL, where: string, options?: {",
+      "allowedProtocols?: readonly string[] | null;",
+      "}): string;"
     ],
     "payload.d.mts": [
       "export declare const PAYLOAD_SCAN_NODES = 100000;",
@@ -167,6 +181,9 @@
       "manifest: PluginDescriptor;",
       "diagnostic: object | null;",
       "};"
+    ],
+    "syntax-location.browser.d.mts": [
+      "export declare function locateSyntaxError(_href: string): Promise<string | null>;"
     ],
     "syntax-location.d.mts": [
       "export declare function locateSyntaxError(href: string): Promise<string | null>;"

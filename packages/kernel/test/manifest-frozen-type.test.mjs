@@ -134,9 +134,20 @@ test('★★ 跨包视角：省略 kind / activation 的清单必须仍能通过
   try {
     const nm = path.join(dir, 'node_modules', '@cordium');
     fs.mkdirSync(nm, { recursive: true });
-    // ★ 用 junction 而不是 copy：这样验的是**发布后的包**（package.json exports + types 条件）
+    // ★ 用 junction 而不是 copy：这样验的是**发布后的包**（package.json exports + types 条件）；
+    //   在受限沙箱里 junction 报 EPERM 时退回拷贝 package.json / src / types。
     for (const pkg of ['kernel', 'plugins']) {
-      fs.symlinkSync(path.join(root, 'packages', pkg), path.join(nm, pkg), 'junction');
+      const src = path.join(root, 'packages', pkg);
+      const dst = path.join(nm, pkg);
+      try {
+        fs.symlinkSync(src, dst, 'junction');
+      } catch (err) {
+        if (err?.code !== 'EPERM') throw err;
+        fs.mkdirSync(dst, { recursive: true });
+        fs.copyFileSync(path.join(src, 'package.json'), path.join(dst, 'package.json'));
+        fs.cpSync(path.join(src, 'src'), path.join(dst, 'src'), { recursive: true });
+        fs.cpSync(path.join(src, 'types'), path.join(dst, 'types'), { recursive: true });
+      }
     }
     fs.writeFileSync(path.join(dir, 'probe.mjs'), [
       'export async function probe() {',

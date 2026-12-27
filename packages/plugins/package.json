@@ -1,6 +1,6 @@
 {
   "name": "@cordium/plugins",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Cordium 插件机制：加载器、执行隔离、manifest 校验、依赖解析、目录索引（不含任何具体业务插件）",
   "license": "MIT",
@@ -19,10 +19,20 @@
     "types"
   ],
   "dependencies": {
-    "@cordium/kernel": "0.7.0"
+    "@cordium/kernel": "0.8.0"
   },
   "scripts": {
     "types:emit": "tsc -p tsconfig.emit.json"
+  },
+  "imports": {
+    "#module-href": {
+      "browser": "./src/module-href.browser.mjs",
+      "default": "./src/module-href.mjs"
+    },
+    "#syntax-location": {
+      "browser": "./src/syntax-location.browser.mjs",
+      "default": "./src/syntax-location.mjs"
+    }
   },
   "exports": {
     "./runtime": {

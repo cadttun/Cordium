@@ -198,6 +198,32 @@ test('★ 门禁自检：两种 exports 形状都要被摊平（否则条件对�
   assert.deepEqual(exportTargets(null), []);
 });
 
+test('★ plugins 包的 imports 条件映射目标存在、default 居末，且浏览器加载链零 node:* 依赖', () => {
+  const pkg = readPkg('packages/plugins');
+  assert.ok(pkg.imports && typeof pkg.imports === 'object', 'packages/plugins 必须声明 imports 条件映射');
+  const bad = [];
+  for (const [alias, target] of Object.entries(pkg.imports)) {
+    const entries = exportTargets(target);
+    if (!entries.length) { bad.push(`${alias}: 缺少目标`); continue; }
+    if (entries.length > 1 && entries[entries.length - 1][0] !== 'default') {
+      bad.push(`${alias}: 末个条件必须是 'default'，实得 '${entries[entries.length - 1][0]}'`);
+    }
+    for (const [cond, file] of entries) {
+      if (!fs.existsSync(path.join(ROOT, 'packages/plugins', file))) {
+        bad.push(`${alias}${cond && ` [${cond}]`} → ${file} 不存在`);
+      }
+    }
+  }
+  const browserFiles = ['loader.mjs', 'entry.mjs', 'module-href.browser.mjs', 'syntax-location.browser.mjs'];
+  for (const name of browserFiles) {
+    const text = fs.readFileSync(path.join(ROOT, PLUGINS_SRC, name), 'utf8');
+    for (const spec of specifiers(text)) {
+      if (spec.startsWith('node:')) bad.push(`浏览器加载链 ${name} 不得依赖 ${spec}`);
+    }
+  }
+  assert.deepEqual(bad, [], '\n' + bad.join('\n'));
+});
+
 test('★ 版本同步（lockstep）：两包 version 相等，plugins 对 kernel 的依赖钉在同一版本', () => {
   const k = readPkg('packages/kernel');
   const p = readPkg('packages/plugins');
