@@ -217,6 +217,7 @@ export function readOptions(options, where, allow = [], code = ErrorCode.INVALID
  */
 export async function runWithTimeout(task, timeoutMs, onTimeout) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return await task();
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
   try {
     return await Promise.race([

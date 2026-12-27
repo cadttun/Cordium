@@ -245,8 +245,8 @@ function validateManifestSnapshot(m, apiVersion) {
     name: String(m.name).trim(),
     version: m.version,
     apiVersion: m.apiVersion || apiVersion,
-    provides,
-    permissions,
+    provides: /** @type {string[]} */ (provides),
+    permissions: /** @type {string[]} */ (permissions),
     dependencies: normalizeDependencyMap(m.dependencies, { pluginId: m.id }),
     // ★ 缺省 ⇒ business（与内核层逐字一致；两层语义必须对齐，否则
     //   「内核认为是 core、插件层认为是 business」会造成按哪一层读结果就不同）

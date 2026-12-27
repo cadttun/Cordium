@@ -36,12 +36,10 @@
  *          可能先等最多 `maxQueued × timeoutMs`（默认口径约 12.8 分钟）才轮到执行，而它拿到的
  *          报文写的是 `timed out after 3000ms`。★ 本模块**没有导出队列深度查询** ⇒ 调用方
  *          **无法从外部区分「在排队」与「在执行」**，要卡总预算只能在外层自己加。
- *       ② **上限对两档的硬度不同。** `worker` 档的 `kill` 是 `w.terminate()`（返回 Promise），
- *          `await` 真的等到线程停；`process` 档是 `c.kill()`（返回 boolean），`await` 是**空操作**，
- *          只是「信号已发出」。Windows 上两者等价（`kill` 走 `TerminateProcess`，子进程根本收不到
- *          `SIGTERM`，本机实测）；POSIX 上目标只要装了 `SIGTERM` 处理函数，Node 的默认终止行为就被
- *          移除，此时这道上限**不成立**（槽已归还、进程还活着，攥着最多 `maxMemoryMb` 不放）。
- *          ★ 本机（win32）**复现不出来** ⇒ 未改行为，登记在 `docs/开工中/README.md` §二。
+ *       ② **上限对两档的硬度不同，但 `process` 档已做 `SIGTERM → SIGKILL` 升级等待。**
+ *          `worker` 档的 `kill` 是 `w.terminate()`（返回 Promise，等待线程停止）；
+ *          `process` 档调用 `terminateChild(c)`：先发 `SIGTERM`，在 `graceMs` 内未退出则升级 `SIGKILL`
+ *          并等待 `'exit'` / `'error'`（附安全上限计时器避免异常场景永久挂起）。
  *   · 单个隔离环境的 JS 堆有上限（`maxMemoryMb`，默认 1024）：超了只杀它自己，报 `isolated_call_failed`。
  *     ⇒ 这是给「纯计算 / 数据进数据出」的插件逻辑用的，**不是**把整个插件（含 ctx）搬进隔离区。
  *
@@ -59,6 +57,45 @@ import { payloadBytes, PAYLOAD_SCAN_NODES } from './payload.mjs';
 
 const RUNNER = fileURLToPath(new URL('./isolation-runner.mjs', import.meta.url));
 const MODES = ['worker', 'process'];
+
+/**
+ * 终止子进程并等待退出：先发 `SIGTERM`，超过 `graceMs` 仍未退出则升级 `SIGKILL`。
+ * 计时器均 `unref()`，并附带 `graceMs + 2000` 安全上限，避免异常内核态导致永远挂住。
+ *
+ * @param {import('node:child_process').ChildProcess} child
+ * @param {number} [graceMs=1000]
+ * @returns {Promise<void>}
+ */
+function terminateChild(child, graceMs = 1000) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let killTimer = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let ceilingTimer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (killTimer !== null) clearTimeout(killTimer);
+      if (ceilingTimer !== null) clearTimeout(ceilingTimer);
+      child.off('exit', finish);
+      child.off('error', finish);
+      resolve();
+    };
+    child.once('exit', finish);
+    child.once('error', finish);
+    try { child.kill('SIGTERM'); } catch { finish(); return; }
+    killTimer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        try { child.kill('SIGKILL'); } catch { finish(); }
+      }
+    }, graceMs);
+    killTimer.unref?.();
+    ceilingTimer = setTimeout(finish, graceMs + 2000);
+    ceilingTimer.unref?.();
+  });
+}
 
 /**
  * `args` 里**可达**的 ArrayBuffer 集合 —— `transfer` 项的合法性判据。
@@ -350,6 +387,7 @@ export function startIsolated(module, exportName = 'default', args = [], options
   }
   // process 档要放行目标模块所在目录的读权限 ⇒ 先把 href 解析成本地路径。
   // ★ 放在排队之前：此前在 spawn 里才解析，Windows 上无盘符的 file: URL 在那里抛出引擎级 TypeError（实测）
+  /** @type {string | null} */
   let moduleDir = null;
   if (mode === 'process' && href.startsWith('file:')) {
     try { moduleDir = path.dirname(fileURLToPath(href)); } catch (err) {
@@ -393,13 +431,11 @@ export function startIsolated(module, exportName = 'default', args = [], options
         } catch (err) {
           throw spawnFailed(err);
         }
-        // ⚠️ `c.kill()` 返回 boolean，`await` 是**空操作** —— 本档**不等子进程真退出**就归还并发槽
-        //   （worker 档的 `w.terminate()` 返回 Promise，会等）。Windows 上无差别（`TerminateProcess`
-        //   无条件）；POSIX 上目标若接管了 `SIGTERM` 则收不掉。详见文件头「三道闸」②。
-        const kill = () => { c.kill(); };
+        // 先发 SIGTERM，graceMs 后仍未退出则升级 SIGKILL，等待子进程退出再释放并发槽
+        const kill = () => terminateChild(c);
         // send 遇到不可克隆的值同步抛 ⇒ 必须先收掉子进程，否则它挂着 IPC 永不退出
         try { c.send(request); } catch (err) {
-          kill();
+          void kill();
           throw spawnFailed(err);
         }
         return { channel: c, kill };
@@ -413,6 +449,7 @@ export function startIsolated(module, exportName = 'default', args = [], options
   let abortRunning = null;
   let settled = false;
   let cancelled = false;
+  /** @type {string | null} */
   let cancelReason = null;
   const op = {
     /** @type {Promise<any>} */
@@ -513,7 +550,9 @@ export function callIsolated(module, exportName = 'default', args = [], options)
  *   把两者混成一个码，消费方就分不清「我这个调用是不是自己取消的」。
  */
 async function awaitReply({ channel, kill }, { mode, timeoutMs, pluginId, nonce }, onAbort) {
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
+  /** @type {((msg: any) => void) | null} */
   let onMessage = null;
   try {
     return await new Promise((resolve, reject) => {
@@ -576,7 +615,7 @@ async function awaitReply({ channel, kill }, { mode, timeoutMs, pluginId, nonce 
         `Plugin '${pluginId}' isolated ${mode} exited (code ${code}) without a result`, { pluginId })));
     });
   } finally {
-    clearTimeout(timer);
+    if (timer !== null) clearTimeout(timer);
     if (onMessage) channel.off('message', onMessage);
     await kill();
   }

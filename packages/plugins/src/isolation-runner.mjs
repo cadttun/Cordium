@@ -52,6 +52,9 @@ async function run({ href, exportName, args }) {
 
 const { isMainThread, parentPort, workerData } = await import('node:worker_threads');
 if (!isMainThread) {
+  if (!parentPort) {
+    process.exit(1);
+  }
   // ★ 回包带上请求里的 nonce —— 父侧据此认「这是本次请求的回包」（隔离内代码自己发的消息没有它）
   const reply = { ...(await run(workerData)), nonce: workerData?.nonce };
   try {
@@ -65,7 +68,9 @@ if (!isMainThread) {
     // 进程消息类型是宽泛联合，这里是协议约定的请求形状（未校验，见 IsolationRequest）
     const req = /** @type {IsolationRequest} */ (request);
     const reply = { ...(await run(req)), nonce: req.nonce };
-    const done = () => process.disconnect();
-    try { process.send(reply, done); } catch (err) { process.send(notCloneable(err, reply.nonce), done); }
+    const done = () => process.disconnect?.();
+    const send = process.send?.bind(process);
+    if (!send) return;
+    try { send(reply, done); } catch (err) { send(notCloneable(err, reply.nonce), done); }
   });
 }

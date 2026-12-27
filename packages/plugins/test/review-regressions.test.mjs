@@ -158,3 +158,49 @@ test('★ callWithTimeout、validatePluginManifest 与 toModuleHref 的非法输
   assert.doesNotThrow(() => validatePluginManifestDetailed(tricky));
   assert.throws(() => toModuleHref(new URL('https://example.com/p.mjs'), 'test'), hasCode('invalid_argument'));
 });
+
+test('★ isolation process 档超时与取消均能收尾且释放并发槽', async () => {
+  const timed = startIsolated(TARGET, 'spin', [5000], { mode: 'process', timeoutMs: 250 });
+  await assert.rejects(timed.promise, hasCode('call_timeout'));
+
+  const cancelled = startIsolated(TARGET, 'spin', [5000], { mode: 'process', timeoutMs: 5000 });
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(cancelled.cancel('PROCESS_CANCEL'), true);
+  await assert.rejects(cancelled.promise, hasCode('call_cancelled', /PROCESS_CANCEL/));
+
+  // 槽位未泄漏：立即再次执行 process 调用应正常返回
+  const ok = await startIsolated(TARGET, 'add', [10, 20], { mode: 'process', timeoutMs: 5000 }).promise;
+  assert.equal(ok, 30);
+
+  // POSIX 上验证 SIGTERM 被捕获时升级为 SIGKILL 并等待进程真正退出
+  if (process.platform !== 'win32') {
+    const trapUrl = 'data:text/javascript,' + encodeURIComponent(`
+      import { writeFileSync } from 'node:fs';
+      export function trap(pidFile) {
+        process.on('SIGTERM', () => {});
+        if (pidFile) writeFileSync(pidFile, String(process.pid));
+        const end = Date.now() + 10_000;
+        return new Promise((resolve) => setTimeout(() => resolve(end), 10_000));
+      }
+    `);
+    const os = await import('node:os');
+    const fs = await import('node:fs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cordium-proc-kill-'));
+    const pidFile = path.join(dir, 'pid.txt');
+    try {
+      const op = startIsolated(trapUrl, 'trap', [pidFile], { mode: 'process', timeoutMs: 5000, allowFsWrite: [dir] });
+      const deadline = Date.now() + 3000;
+      while (!fs.existsSync(pidFile) && Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 25));
+      }
+      assert.ok(fs.existsSync(pidFile), '子进程未写入 PID 文件');
+      const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+      assert.ok(Number.isInteger(pid) && pid > 0);
+      assert.equal(op.cancel('trap-sigterm'), true);
+      await assert.rejects(op.promise, hasCode('call_cancelled'));
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});

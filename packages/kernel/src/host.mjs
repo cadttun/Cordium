@@ -3,7 +3,7 @@
  * @description 通用微内核宿主运行时 (CordiumHost) - 零业务逻辑
  *
  * 类内按「// ════ 区块名 ════」分段（按职责，不按公开 / 私有）。已抽出的独立职责：
- * action-registry / ui-registry / scope-tree / service-handle / host-util /
+ * action-registry / ui-registry / scope-tree / service-handle / host-util / audit-log /
  * dependency-graph / service-resolution / diagnostics-projection（见各文件头）。
  *
  * ── 导航（区块 → 方法，与源码顺序一致；搜区块名即可跳过去）──────────────
@@ -11,8 +11,7 @@
  *   · 内部状态与只读属性 — hostVersion booted maxLogSize maxErrorLogSize maxManifestDiagnostics
  *       defaultActionTimeoutMs lifecycleTimeoutMs maxInFlightActions events
  *   · 构造 — constructor
- *   · 审计日志 / manifest 诊断 — log #enqueueLog #drainLogQueue #deliverLog #logSinkFailed #logFailure
- *       recordManifestDiagnostic
+ *   · 审计日志 / manifest 诊断 — log #logFailure recordManifestDiagnostic
  *   · 宿主声明：服务契约 / 权限词表 — declareServiceContract declarePermissions declareUIContributionTypes
  *       #assertPermissionDeclared declareServiceContracts
  *   · 插件表：注册 / 拓扑 — registerPlugin #snapshotAuthority #assertNoNewCycle #nextRoundStart #swapPlugin
@@ -39,8 +38,6 @@ import {
   diffServiceContractFields,
   // ★ access 成员校验（拼错值 ⇒ 静默 fail-open，必须挡在写表之前）
   SERVICE_ACCESS_VALUES, isValidServiceAccess,
-  // ★ log 级别成员校验（同款坑：拼错的 error 级不进 recentErrors、不带栈、零报错）
-  LOG_LEVEL_VALUES, isValidLogLevel,
   // ★ 激活时机（按需激活：boot 跳过 lazy 插件，置 ready 等触发）
   ActivationPolicy,
   // ★ 诊断快照的稳定性契约 —— schemaVersion 由它带出（唯一真相源，不另写一份字面量）
@@ -51,6 +48,7 @@ import { EffectScope } from './scope.mjs';
 import { MessageChannel, DispatchMode } from './channel.mjs';
 import { UIRegistry } from './ui-registry.mjs';
 import { ActionRegistry } from './action-registry.mjs';
+import { AuditLog } from './audit-log.mjs';
 // ★ satisfiesSemVer 已抽到零依赖的【中立模块】——
 //   原先是本地定义，导致插件层反向 import 本文件（1600+ 行）只为拿这一个纯函数。
 //   现在内核与插件【都依赖 semver.mjs】，依赖方向回到稳定侧（SDP）。
@@ -60,11 +58,10 @@ import {
   assertDependenciesActive, dependentsOf, hasReadyDependency, hasCycleWithReplacement
 } from './dependency-graph.mjs';
 import { resolveProvider, assertCallerAndInternalAccess, assertServiceAccess } from './service-resolution.mjs';
-import { formatFailure } from './failure-report.mjs';
 import { pluginSnapshot, pluginStateSnapshot, serviceSnapshot, freshCounters } from './diagnostics-projection.mjs';
 // ★ 不读宿主状态的模块级函数已搬出（原样，零行为变化）
 import {
-  freezeManifestForPlugin, snapshotDetails, copyLogEntry, MAX_TIMER_MS, describeValue, describeError, readOptions, runWithTimeout,
+  freezeManifestForPlugin, MAX_TIMER_MS, describeValue, describeError, readOptions, runWithTimeout,
   // ★ 生命周期门禁单点实现（3 处登记口共用：registerAction / UI / registerService）
   assertScopeLive
 } from './host-util.mjs';
@@ -305,35 +302,10 @@ export class CordiumHost {
    * @type {HostEvents}
    */
   #events;
-  /** @type {Array<import('./host-util.mjs').LogEntry>} */
-  #auditLogs;
-  /** @type {Array<import('./host-util.mjs').LogEntry>} */
-  #errorLogs;
-  /** @type {number} 上一条日志的序号（`LogEntry.seq`） */
-  #logSeq = 0;
-  /** @type {((entry: import('./host-util.mjs').LogEntry) => any) | null} 构造选项 `onLog` */
-  #logSink = null;
-  /** @type {Array<import('./host-util.mjs').LogEntry>} 等着交给 `onLog` 的日志（上限同 maxLogSize） */
-  #logQueue = [];
-  /** @type {number} 送达前就被挤掉的条数（下一轮补记一条 warn） */
-  #logQueueDropped = 0;
-  #logDrainScheduled = false;
-  /** 正在调 `onLog`：期间同步记的日志不再送回给它 */
-  #inLogSink = false;
-  /** `onLog` 正在连续失败：不重复记 */
-  #logSinkFailing = false;
-  /** @type {Array<{ path: string, pluginId: string, fields: string[], severity: string, timestamp: number }>} */
-  #manifestDiagnostics;
-  /** @type {number} 因超出留存上限而被丢弃的 manifest 诊断条数 */
-  #manifestDiagnosticsDropped;
+  /** @type {AuditLog} */
+  #audit;
   /** @type {string} */
   #hostVersion;
-  /** @type {number} */
-  #maxLogSize;
-  /** @type {number} */
-  #maxErrorLogSize;
-  /** @type {number} */
-  #maxManifestDiagnostics;
   /** @type {number} */
   #defaultActionTimeoutMs;
   /** @type {number} */
@@ -360,15 +332,15 @@ export class CordiumHost {
   /** 审计日志环形缓冲上限（只读，构造时定）
    * @returns {number}
    */
-  get maxLogSize() { return this.#maxLogSize; }
+  get maxLogSize() { return this.#audit.maxLogSize; }
   /** 错误日志独立留存上限（只读，构造时定）
    * @returns {number}
    */
-  get maxErrorLogSize() { return this.#maxErrorLogSize; }
+  get maxErrorLogSize() { return this.#audit.maxErrorLogSize; }
   /** Manifest 诊断留存上限（只读，构造时定）
    * @returns {number}
    */
-  get maxManifestDiagnostics() { return this.#maxManifestDiagnostics; }
+  get maxManifestDiagnostics() { return this.#audit.maxManifestDiagnostics; }
   /** 动作默认执行上限毫秒数（只读，构造时定；0 或负数 = 不限）
    * @returns {number}
    */
@@ -431,18 +403,25 @@ export class CordiumHost {
     }
     /** 宿主应用自身的版本（诊断用；插件兼容性看 manifest.apiVersion 与 KERNEL_API_VERSION） */
     this.#hostVersion = options.hostVersion || '1.0.0';
-    this.#maxLogSize = positiveInt('maxLogSize', options.maxLogSize, 500);
-    /**
-     * 错误日志的独立留存上限。
-     * ★ 为什么要独立：审计缓冲是共享的 500 槽环形，一个话多的 info 插件就能把
-     *   「出过事」冲掉。错误单独留一份，且这一份**只被错误挤掉**。
-     */
-    this.#maxErrorLogSize = positiveInt('maxErrorLogSize', options.maxErrorLogSize, 100);
     // ★ 日志出口只给装配方（构造选项），不挂到 ctx 上：插件之间不该互看日志 —— 消息带插件名，还可能带业务数据
     if (options.onLog !== undefined && typeof options.onLog !== 'function') {
       throw new CordiumError(ErrorCode.INVALID_OPTION, `CordiumHost option 'onLog' must be a function, got ${describeValue(options.onLog)}`);
     }
-    this.#logSink = options.onLog ?? null;
+    // ★★ Manifest 字段诊断（结构化，带归属）。
+    // 详见 host.notes.md §8。
+    // Manifest 诊断的留存上限。
+    // 详见 host.notes.md §9。
+    this.#audit = new AuditLog({
+      maxLogSize: positiveInt('maxLogSize', options.maxLogSize, 500),
+      /**
+       * 错误日志的独立留存上限。
+       * ★ 为什么要独立：审计缓冲是共享的 500 槽环形，一个话多的 info 插件就能把
+       *   「出过事」冲掉。错误单独留一份，且这一份**只被错误挤掉**。
+       */
+      maxErrorLogSize: positiveInt('maxErrorLogSize', options.maxErrorLogSize, 100),
+      maxManifestDiagnostics: positiveInt('maxManifestDiagnostics', options.maxManifestDiagnostics, 200),
+      onLog: options.onLog ?? null
+    });
 
     // 动作处理器默认执行上限（毫秒）。单条注册可用 timeoutMs 覆盖。
     // 设为 0 或负数表示不限制（不推荐：插件处理器挂起会连带卡住调用方）。
@@ -503,26 +482,6 @@ export class CordiumHost {
       }
     });
 
-    this.#auditLogs = [];
-
-    /**
-     * ★ 错误的独立留存（不被 info 冲掉，且带栈）。见 log() 的说明。
-     */
-    this.#errorLogs = [];
-
-    // ★★ Manifest 字段诊断（结构化，带归属）。
-    // 详见 host.notes.md §8。
-    this.#manifestDiagnostics = [];
-
-    // Manifest 诊断的留存上限。
-    // 详见 host.notes.md §9。
-    this.#maxManifestDiagnostics = positiveInt('maxManifestDiagnostics', options.maxManifestDiagnostics, 200);
-
-    // 因超限而被丢弃的 Manifest 诊断条数。
-    // ★ 它存在本身就是一个信号：非 0 ⇒ 丢字段问题**规模异常**，
-    //   此时「丢了多少」比「每条是什么」更有信息量。
-    this.#manifestDiagnosticsDropped = 0;
-
     this.#booted = false;
   }
 
@@ -549,113 +508,7 @@ export class CordiumHost {
    * @param {unknown} [details] 附加诊断细节（可选；存【快照】不存引用）
    */
   log(level, message, details) {
-    if (!isValidLogLevel(level)) {
-      throw new CordiumError(ErrorCode.INVALID_ARGUMENT,
-        `Log level must be one of ${LOG_LEVEL_VALUES.join(', ')}, got ${describeValue(level)}`);
-    }
-    // ★ details 存【快照】不存引用：此前原样存入 ⇒ 调用方（插件经 ctx.log）
-    //   记完日志后改自己手里的对象，就能回头改写审计记录。
-    // message 一律转成字符串：非字符串（对象）此前原样存引用，调用方事后改它就改了审计记录；symbol 在 ctx.log 的模板里直接抛
-    // ★ seq 在级别校验之后才取：被拒的调用不占号 ⇒ 导出的 seq 连续，就说明一条没漏
-    const entry = { seq: ++this.#logSeq, timestamp: Date.now(), level, message: describeValue(message), details: snapshotDetails(details) };
-    // ★ 错误自带栈：排查时「哪一行抛的」比「抛了什么」值钱得多，
-    //   而栈抓取只在错误路径上付一次代价。
-    // ★ 不构造错误对象 —— 这里没有「失败」，只要一份栈；借 captureStackTrace 挂到普通对象上，
-    //   并把 log() 自身这一帧裁掉（栈顶就是调用方）。
-    if (level === 'error') {
-      const holder = { name: 'Log', message: entry.message };
-      Error.captureStackTrace(holder, this.log);
-      entry.stack = holder.stack;
-    }
-
-    if (this.#auditLogs.length >= this.#maxLogSize) {
-      this.#auditLogs.shift();
-    }
-    this.#auditLogs.push(entry);
-
-    // ★★ 错误【单独留存】：500 槽的环形缓冲是共享的，一个话多的 info 插件
-    //    就能把「出过事」这件事从诊断里冲掉 —— 而那可是一条永久的、不可再生的证据。
-    //    （依据：本项目一贯口径「宁可红也不给假绿」，诊断同理：
-    //      不能让"没有记录"等价于"没有发生」。）
-    if (level === 'error') {
-      if (this.#errorLogs.length >= this.#maxErrorLogSize) this.#errorLogs.shift();
-      this.#errorLogs.push(entry);
-    }
-    if (this.#logSink) this.#enqueueLog(entry);
-  }
-
-  /**
-   * 排队等着交给 `onLog`。
-   * ★ `onLog` 执行期间同步记的日志只进环形缓冲、不排队：否则「收一条记一条」的回调会无限循环。
-   * ★ 队列上限同 maxLogSize：送达前被挤掉的，环形缓冲里也已经没有了；丢了几条在下一轮补记一条 warn，seq 的断处可见。
-   * @param {import('./host-util.mjs').LogEntry} entry
-   */
-  #enqueueLog(entry) {
-    if (this.#inLogSink) return;
-    if (this.#logQueue.length >= this.#maxLogSize) {
-      this.#logQueue.shift();
-      this.#logQueueDropped += 1;
-    }
-    this.#logQueue.push(entry);
-    if (!this.#logDrainScheduled) {
-      this.#logDrainScheduled = true;
-      queueMicrotask(() => this.#drainLogQueue());
-    }
-  }
-
-  /**
-   * ★ 放到微任务里送，不在 log() 里同步回调：log() 常在内核操作做到一半时被调（派发的 catch 里、换实现的过程中），
-   *   同步回调里再调宿主，就会在状态还没落定时重入。
-   */
-  #drainLogQueue() {
-    while (this.#logQueue.length > 0) {
-      const batch = this.#logQueue;
-      const dropped = this.#logQueueDropped;
-      this.#logQueue = [];
-      this.#logQueueDropped = 0;
-      if (dropped > 0) {
-        this.log('warn', `${dropped} log entries were dropped before reaching onLog (logged faster than they could be delivered); the gap shows in seq`, { dropped });
-      }
-      for (const entry of batch) this.#deliverLog(entry);
-    }
-    this.#logDrainScheduled = false;
-  }
-
-  /**
-   * 交一份副本给 `onLog`。同步抛错与返回的 promise 被拒都接住：异步拒绝没人接会成为 unhandledRejection，Node 默认直接退出进程。
-   * @param {import('./host-util.mjs').LogEntry} entry
-   */
-  #deliverLog(entry) {
-    this.#inLogSink = true;
-    try {
-      const result = /** @type {(entry: import('./host-util.mjs').LogEntry) => any} */ (this.#logSink)(copyLogEntry(entry));
-      if (result && typeof result.then === 'function') {
-        result.then(() => { this.#logSinkFailing = false; }, (error) => this.#logSinkFailed(error));
-      } else {
-        this.#logSinkFailing = false;
-      }
-    } catch (error) {
-      this.#logSinkFailed(error);
-    } finally {
-      this.#inLogSink = false;
-    }
-  }
-
-  /**
-   * `onLog` 失败：在环形缓冲里记一条 warn，但不送回给它（一个总在抛错的回调否则会无限循环）。
-   * ★ 连续失败只记第一次；成功送达一次后复位。
-   * @param {unknown} error
-   */
-  #logSinkFailed(error) {
-    if (this.#logSinkFailing) return;
-    this.#logSinkFailing = true;
-    const outer = this.#inLogSink;
-    this.#inLogSink = true;
-    try {
-      this.#logFailure('warn', 'onLog callback failed (the entry is still in the host log)', error);
-    } finally {
-      this.#inLogSink = outer;
-    }
+    this.#audit.log(level, message, details, this.log);
   }
 
   /**
@@ -669,9 +522,9 @@ export class CordiumHost {
    * @param {string | null} [pluginId] 归属插件（宿主已知的真实身份）
    */
   #logFailure(level, what, err, pluginId = null) {
-    const { level: lv, message, details } = formatFailure(level, what, err, pluginId);
-    this.log(lv, message, details);
+    this.#audit.logFailure(level, what, err, pluginId);
   }
+
   /**
    * ★★ 记录一条 Manifest 字段诊断（结构化留存 + 即时日志）。
    *
@@ -683,32 +536,7 @@ export class CordiumHost {
    * @param {{ path: string, pluginId: string, fields: readonly string[], severity?: string }} diagnostic
    */
   recordManifestDiagnostic(diagnostic) {
-    if (!diagnostic || !Array.isArray(diagnostic.fields) || diagnostic.fields.length === 0) return;
-    // ★ severity 入口校验后【降级不抛】：非法值落回 'warn'。
-    // 详见 host.notes.md §11。
-    const severity = isValidLogLevel(diagnostic.severity) ? diagnostic.severity : 'warn';
-    const entry = {
-      path: String(diagnostic.path || ''),
-      pluginId: String(diagnostic.pluginId || ''),
-      fields: [...diagnostic.fields],
-      severity,
-      timestamp: Date.now()
-    };
-    this.#manifestDiagnostics.push(entry);
-    // ★ 有界：满则丢【最旧】的一条，并**记账**。
-    // 详见 host.notes.md §12。
-    if (this.#manifestDiagnostics.length > this.#maxManifestDiagnostics) {
-      this.#manifestDiagnostics.shift();
-      this.#manifestDiagnosticsDropped += 1;
-    }
-    // ★ 措辞刻意【不写死 "Manifest"】：本方法现已被三个层次共用
-    //   （`kernel` / `plugin` 两套 manifest schema + `service-contract` 契约字段）。
-    // 详见 host.notes.md §13。
-    this.log(entry.severity, `字段被丢弃 [${entry.path}] ${entry.pluginId}: ${entry.fields.join(', ')}`, {
-      path: entry.path,
-      pluginId: entry.pluginId,
-      fields: entry.fields
-    });
+    this.#audit.recordManifestDiagnostic(diagnostic);
   }
 
   // ════════════════ 宿主声明：服务契约 / 权限词表 ════════════════
@@ -1038,7 +866,9 @@ export class CordiumHost {
     for (const perm of manifest.permissions) this.#assertPermissionDeclared(perm, `Plugin '${id}'`);
     const assertDependentsSatisfied = () => {
       for (const depId of this.#dependentsOf(id)) {
-        const range = this.#plugins.get(depId).manifest.dependencies[id];
+        const depRec = this.#plugins.get(depId);
+        if (!depRec) continue;
+        const range = depRec.manifest.dependencies[id];
         if (!satisfiesSemVer(manifest.version, range)) {
           throw new CordiumError(ErrorCode.DEPENDENCY_VERSION_MISMATCH,
             `Cannot replace plugin '${id}' with v${manifest.version}: '${depId}' requires ${range}`, { pluginId: id });
@@ -1283,7 +1113,7 @@ export class CordiumHost {
     //   旧调用不得作用到新记录上（按 id 重查会拿到另一个插件）。
     const record = this.#plugins.get(pluginId);
     const run = this.#serializeLifecycle(pluginId, async () => {
-      if (this.#plugins.get(pluginId) !== record) throw new CordiumError(ErrorCode.PLUGIN_NOT_FOUND, `Plugin '${pluginId}' not found`);
+      if (!record || this.#plugins.get(pluginId) !== record) throw new CordiumError(ErrorCode.PLUGIN_NOT_FOUND, `Plugin '${pluginId}' not found`);
       // ★ 按需激活：显式激活一个懒插件时，它自己的懒依赖也要跟着起来
       // 详见 host.notes.md §29。
       if (this.#hasReadyDependency(pluginId)) await this.#activateReadyDependencies(pluginId);
@@ -1318,7 +1148,7 @@ export class CordiumHost {
       for (const depId of live) {
         const dep = this.#plugins.get(depId);
         // ★ 循环里有 await：后面的依赖方可能已被移除（dep 为空），或排队期间被移除后同 id 重新注册。
-        if (!isLive(dep)) continue;
+        if (!dep || !isLive(dep)) continue;
         await this.#serializeLifecycle(depId, async () => {
           if (this.#plugins.get(depId) !== dep) return;
           await this.#stopDependents(depId);
@@ -1458,7 +1288,7 @@ export class CordiumHost {
     if (!record) throw new CordiumError(ErrorCode.PLUGIN_NOT_FOUND, `Plugin '${pluginId}' not found`);
     // ★ 捕获调用时刻的记录：排队期间被移除 / 重新注册 ⇒ 旧调用作废（空操作）。
     return this.#serializeLifecycle(pluginId, () => {
-      if (this.#plugins.get(pluginId) !== record) return undefined;
+      if (this.#plugins.get(pluginId) !== record) return Promise.resolve();
       // ★ 显式停用 = 用户意图：boot() 不得再顺手拉起它；级联恢复也不碰它。
       record.disabledByUser = true;
       record.stoppedByCascade = false;
@@ -1466,11 +1296,14 @@ export class CordiumHost {
       // 详见 host.notes.md §34。
       if (record.state === LifecycleState.DISCOVERED) {
         this.#setState(record, LifecycleState.DISABLED);
-        return;
+        return Promise.resolve();
       }
       // ★ 没有活着的依赖方时【同步】进入停用（不多加一跳微任务）——
       //   保持「调用返回那一刻 state 已是 stopping」这条既有契约（见 #serializeLifecycle 注释）。
-      const live = this.#dependentsOf(pluginId).some(id => isLiveState(this.#plugins.get(id).state));
+      const live = this.#dependentsOf(pluginId).some(id => {
+        const dep = this.#plugins.get(id);
+        return !!dep && isLiveState(dep.state);
+      });
       if (!live) return this.#deactivatePluginNow(pluginId);
       return this.#stopDependents(pluginId).then(() => this.#deactivatePluginNow(pluginId));
     });
@@ -1579,6 +1412,7 @@ export class CordiumHost {
    */
   #buildPluginCtx(pluginId, scope, scopeKey) {
     const record = this.#plugins.get(pluginId);
+    if (!record) throw new CordiumError(ErrorCode.PLUGIN_NOT_FOUND, `Plugin '${pluginId}' not found`);
 
     const publish = (mode, name, args) => {
       if (!scope.active) {
@@ -1691,6 +1525,7 @@ export class CordiumHost {
         if (((typeof name === 'string' && name) || typeof name === 'symbol') && typeof listener !== 'function') {
           throw new CordiumError(ErrorCode.INVALID_ARGUMENT, `MessageChannel.subscribe('${describeValue(name)}') requires a function listener`);
         }
+        /** @type {(() => boolean) | null} */
         let off = null;
         let fired = false;
         off = this.#subscribeForPlugin(pluginId, scope, name, (...args) => {
@@ -1849,6 +1684,7 @@ export class CordiumHost {
     if (!contract) return;
 
     let had;
+    /** @type {number | null} */
     let epoch = null;
     if (scopeKey === null) {
       had = contract.providers.has(providerId);
@@ -2067,7 +1903,7 @@ export class CordiumHost {
    * 解析服务的活动实现（两个入口共用）
    * 详见 host.notes.md §55。
    *
-   * @param {{ access: string, requiredPermission?: string, providers: Map<string, any>, providerEpochs: Map<string, number>, scopedProviders: Map<string | symbol, Map<string, any>> }} contract
+   * @param {{ access: string, requiredPermission?: string | null, providers: Map<string, any>, providerEpochs: Map<string, number>, scopedProviders: Map<string | symbol, Map<string, any>> }} contract
    * @param {string | symbol | null} scopeKey 调用方的作用域；null = 全局，symbol = 私有作用域
    * @returns {{ providerId: string, impl: any, epoch: number, slotKey: string | symbol | null } | null}
    *   没有实现时返回 null（由调用方决定报什么错）。
@@ -2076,7 +1912,7 @@ export class CordiumHost {
    *     句柄的"还在不在"必须按 slotKey 查，按调用方 scopeKey 查会在兜底路径上误报「已注销」。
    */
   #resolveProvider(contract, scopeKey = null) {
-    return resolveProvider(contract, scopeKey, key => this.#channel.scopeAncestors(key));
+    return resolveProvider(contract, scopeKey, key => key === null ? [] : this.#channel.scopeAncestors(key));
   }
   /**
    * 按契约声明的 access 级别校验调用方是否有权取用该服务。
@@ -2416,17 +2252,17 @@ export class CordiumHost {
       uiContributionsCount: this.#uiContributions.size,
       // ★ 条目逐个浅拷贝：此前交出的是审计日志条目本身，外部改 message 即篡改审计记录。
       // 详见 host.notes.md §67。
-      recentLogs: this.#auditLogs.slice(-20).map(copyLogEntry),
+      recentLogs: this.#audit.recentLogs(20),
       // ★ 错误单独给一份（带栈）：recentLogs 是共享环形，可能已被 info 冲掉
-      recentErrors: this.#errorLogs.slice(-20).map(copyLogEntry),
-      errorLogCount: this.#errorLogs.length,
+      recentErrors: this.#audit.recentErrors(20),
+      errorLogCount: this.#audit.errorLogCount,
       // ★★ Manifest 字段诊断：带 path/pluginId 归属。
       //    它【不与审计/错误日志共享环形】—— 话多的 info 插件冲不掉它；
       //    但它【有自己的上限】（maxManifestDiagnostics），超出部分丢最旧并计入 dropped。
-      manifestDiagnostics: this.#manifestDiagnostics.map(d => ({ ...d, fields: [...d.fields] })),
+      manifestDiagnostics: this.#audit.manifestDiagnostics(),
       // ★ 超限丢弃计数：非 0 即「丢字段问题规模异常」的信号。
       //   暴露它是为了让「有界」不变成「静默」。
-      manifestDiagnosticsDropped: this.#manifestDiagnosticsDropped,
+      manifestDiagnosticsDropped: this.#audit.manifestDiagnosticsDropped,
       // ★ channel 私有化后的只读摘要 —— 此前外部（含测试）直读 host.channel，
       //   同时也就能改它的钩子 / 上限 / 作用域表。这里只交计数与层级，不交通道本身。
       //   作用域键可能是 symbol（私有作用域）⇒ 一律 String() 渲染，只供观察、不可回用。

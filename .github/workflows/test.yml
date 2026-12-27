@@ -75,3 +75,5 @@ jobs:
       #     `npm ci --ignore-scripts` 装它时不执行任何生命周期脚本 —— 两道一起才成立。
       - run: npm ci --ignore-scripts
       - run: ./node_modules/.bin/oxlint --deny-warnings --import-plugin -D import/no-cycle packages/*/src
+      - run: npm run typecheck
+      - run: node scripts/browser-smoke.mjs

@@ -34,10 +34,10 @@ export declare function isTerminated(state: any): boolean;
  * ⚠️ `TERMINATED`（`disabled` / `failed`）与「等待触发」（`discovered`）都不是存活态：
  *   前者是终态；后者还没跑过依赖检查，不算「活着」。
  *
- * @param {string} state
+ * @param {string | undefined} state
  * @returns {boolean}
  */
-export declare function isLiveState(state: string): boolean;
+export declare function isLiveState(state: string | undefined): boolean;
 /**
  * ★ 该插件是否**已跑完** `activate()`（即它的能力都已登记、可被别人取用）。
  *
@@ -47,10 +47,10 @@ export declare function isLiveState(state: string): boolean;
  *   否则一个 `ready` 的提供者会被当成已上线，消费者取服务时才炸。
  *   （服务取用侧的 `#resolveProvider` 本就按「注册表里有没有实现」判，天然正确；这里管的是状态判定。）
  *
- * @param {string} state
+ * @param {string | undefined} state
  * @returns {boolean}
  */
-export declare function hasRunActivate(state: string): boolean;
+export declare function hasRunActivate(state: string | undefined): boolean;
 /**
  * 把服务实现包一层薄壳：每次方法调用先跑一次失效检查，再以【原对象】为 this 调用。
  *

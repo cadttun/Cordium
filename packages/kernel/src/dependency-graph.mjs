@@ -119,7 +119,7 @@ export function unresolvedDependencies(plugins, id, manifest, reach, booted) {
     if (selfInCycle && reach(depId).has(id)) { out.push({ id: depId, reason: UnresolvedReason.CYCLE }); continue; }
     // ★ 依赖在**别的**环上 ⇒ 它永远上不了线，本插件被上游的环挡住
     if (reach(depId).has(depId)) { out.push({ id: depId, reason: UnresolvedReason.NOT_RUNNING }); continue; }
-    if (isUnrunnableState(plugins.get(depId)?.state, booted)) out.push({ id: depId, reason: UnresolvedReason.NOT_RUNNING });
+    if (isUnrunnableState(plugins.get(depId)?.state ?? '', booted)) out.push({ id: depId, reason: UnresolvedReason.NOT_RUNNING });
   }
   return out;
 }
@@ -139,8 +139,9 @@ export function orderingEdges(plugins, id, manifest) {
     if (reason === UnresolvedReason.MISSING) {
       throw new CordiumError(ErrorCode.MISSING_DEPENDENCY, `Missing dependency '${depId}' required by '${id}'`);
     }
+    const current = plugins.get(depId);
     throw new CordiumError(ErrorCode.DEPENDENCY_VERSION_MISMATCH,
-      `Version mismatch for dependency '${depId}': expected ${manifest.dependencies[depId]}, got ${plugins.get(depId).manifest.version}`);
+      `Version mismatch for dependency '${depId}': expected ${manifest.dependencies[depId]}, got ${current ? current.manifest.version : 'unknown'}`);
   }
   const edges = Object.keys(manifest.dependencies || {});
   // ★ 可选依赖：缺失 ⇒ 跳过，不报错；版本不符 ⇒ 跳过拓扑依赖（运行期视为不可用，
@@ -161,6 +162,7 @@ export function orderingEdges(plugins, id, manifest) {
 export function resolveTopologicalOrder(plugins) {
   const allIds = Array.from(plugins.keys());
   const inDegree = new Map(allIds.map(id => [id, 0]));
+  /** @type {Map<string, string[]>} */
   const adj = new Map(allIds.map(id => [id, []]));
   for (const [id, record] of plugins.entries()) {
     // ★★ 被**显式停用**的插件不参与装配：它的依赖不满足与宿主无关。
@@ -170,20 +172,22 @@ export function resolveTopologicalOrder(plugins) {
     //   只剩破坏性的 `unregisterPlugin` 一条路。
     if (record.disabledByUser) continue;
     for (const depId of orderingEdges(plugins, id, record.manifest)) {
-      adj.get(depId).push(id);
-      inDegree.set(id, inDegree.get(id) + 1);
+      adj.get(depId)?.push(id);
+      inDegree.set(id, (inDegree.get(id) ?? 0) + 1);
     }
   }
 
   // Kahn
   const queue = allIds.filter(id => inDegree.get(id) === 0);
+  /** @type {string[]} */
   const result = [];
   while (queue.length > 0) {
-    const u = queue.shift();
+    const u = /** @type {string} */ (queue.shift());
     result.push(u);
-    for (const v of adj.get(u)) {
-      inDegree.set(v, inDegree.get(v) - 1);
-      if (inDegree.get(v) === 0) queue.push(v);
+    for (const v of adj.get(u) ?? []) {
+      const next = (inDegree.get(v) ?? 0) - 1;
+      inDegree.set(v, next);
+      if (next === 0) queue.push(v);
     }
   }
 

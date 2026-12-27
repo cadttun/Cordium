@@ -23,7 +23,7 @@
     "types": ["node"],
     "skipLibCheck": true,
     "strict": false,
-    "strictNullChecks": false
+    "strictNullChecks": true
   },
   "include": ["packages/kernel/test/fixtures/*.mjs"]
 }

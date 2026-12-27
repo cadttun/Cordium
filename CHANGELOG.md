@@ -18,11 +18,17 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 抽出内部类 `packages/kernel/src/audit-log.mjs`（不经主入口或 `./internal` 导出），承接审计日志环形缓冲、错误独立留存、`onLog` 微任务投递队列与字段丢弃诊断；`CordiumHost` 保留既有公开接口与 `host.notes.md` 约定并改为委托调用。
+- `tsconfig.json` 与 `tsconfig.tests.json` 开启 `strictNullChecks: true` 并清零相关空值检查告警（同步补充 `activationMs` 在激活完成前可为 `null` 的类型标注）；CI `lint` 任务新增 `npm run typecheck` 与 `node scripts/browser-smoke.mjs`。
+
 ### Fixed
 
 - `CordiumError` 写入不可枚举品牌标记并自定义 `Symbol.hasInstance`（仍要求 `value instanceof Error` 并保留子类语义），避免同一进程因路径大小写或软链差异加载多份模块时 `instanceof CordiumError` 误判。
 - `scripts/run-tests.mjs` 规范化仓库根路径（`fs.realpathSync.native`）并新增 `--hook` 参数模式（普通调用仅透传 `-` 开头的 flag），避免 Windows 盘符大小写差异与 `pre-push` 钩子透传的远端位置参数干扰 `node --test`。
 - 抽离零 `node:*` 依赖的内部模块 `packages/plugins/src/protocol-allowlist.mjs` 供 Node / 浏览器两端共用，去除 `module-href.mjs` 与 `module-href.browser.mjs` 中的重复实现，并消除 `types/entry.d.mts` 中对 `#module-href` 的子路径导入残留。
+- `isolation` 的 `process` 档改为 `terminateChild`（先发 `SIGTERM`，超时后升级 `SIGKILL` 并等待退出，附 `unref()` 安全上限计时器），避免子进程捕获 `SIGTERM` 时并发槽提前归还而进程残留。
 
 ## [0.8.0] - 2026-12-27
 

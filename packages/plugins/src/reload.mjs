@@ -172,7 +172,9 @@ export function watchPlugins(host, entries, options) {
   const closeAll = () => {
     closed = true;
     for (const w of watchers) w.close();
-    for (const t of targets) clearTimeout(t.timer);
+    for (const t of targets) {
+      if (t.timer !== null) clearTimeout(t.timer);
+    }
   };
   try {
     for (const [dir, group] of byDir) {

@@ -88,6 +88,7 @@ export class EffectScope {
    * dispose 的 in-flight promise。
    * ★ 用于让【并发第二次】dispose 也能等到第一次真正跑完 ——
    *   否则「await 了 dispose 就等于资源真的没了」这个直觉在并发下不成立。
+   * @type {Promise<void> | null}
    */
   #disposePromise = null;
 
@@ -231,7 +232,7 @@ export class EffectScope {
       );
     }
     const { timeoutMs = 0 } = readOptions(options, `EffectScope('${this.#ownerId}').dispose`, ['timeoutMs']);
-    this.#disposePromise ||= this.#doDispose(timeoutMs);
+    if (!this.#disposePromise) this.#disposePromise = this.#doDispose(timeoutMs);
     return this.#disposePromise;
   }
 

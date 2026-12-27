@@ -53,7 +53,7 @@ export type PluginStateSnapshot = Readonly<{
     id: string;
     state: string;
     error: string | null;
-    activationMs: number;
+    activationMs: number | null;
     counters: Readonly<PluginCounters>;
 }>;
 /**
@@ -61,7 +61,7 @@ export type PluginStateSnapshot = Readonly<{
  *   id: string,
  *   state: string,
  *   error: string | null,
- *   activationMs: number,
+ *   activationMs: number | null,
  *   counters: Readonly<PluginCounters>
  * }>} PluginStateSnapshot 单个插件的轻量只读运行态快照（`host.getPluginState` 返回）
  */
@@ -70,33 +70,33 @@ export type PluginStateSnapshot = Readonly<{
  * 与 `pluginSnapshot` 共用同一份 `state` / `error` / `activationMs` / `counters` 派生口径。
  *
  * @param {string} id 记录的 id
- * @param {{ state: string, error?: unknown, activationMs: number, counters: PluginCounters }} record
+ * @param {{ state: string, error?: unknown, activationMs: number | null, counters: PluginCounters }} record
  * @returns {PluginStateSnapshot}
  */
 export declare function pluginStateSnapshot(id: string, record: {
     state: string;
     error?: unknown;
-    activationMs: number;
+    activationMs: number | null;
     counters: PluginCounters;
 }): PluginStateSnapshot;
 /**
  * 插件记录的诊断投影（manifest 白名单 + 运行态 + 未满足依赖 + 派发计数）。
  *
  * @param {string} id 记录的 id（它是 Map 的键，**不在记录里**）
- * @param {{ manifest: any, state: string, error?: unknown, activationMs: number, counters: PluginCounters }} record
+ * @param {{ manifest: any, state: string, error?: unknown, activationMs: number | null, counters: PluginCounters }} record
  * @param {(id: string, manifest: any) => import('./dependency-graph.mjs').UnresolvedEntry[]} unresolvedOf
- * @returns {import('./types.mjs').PluginManifest & { state: string, error: string | null, activationMs: number, unresolvedDependencies: import('./dependency-graph.mjs').UnresolvedEntry[], counters: PluginCounters }}
+ * @returns {import('./types.mjs').PluginManifest & { state: string, error: string | null, activationMs: number | null, unresolvedDependencies: import('./dependency-graph.mjs').UnresolvedEntry[], counters: PluginCounters }}
  */
 export declare function pluginSnapshot(id: string, record: {
     manifest: any;
     state: string;
     error?: unknown;
-    activationMs: number;
+    activationMs: number | null;
     counters: PluginCounters;
 }, unresolvedOf: (id: string, manifest: any) => import('./dependency-graph.mjs').UnresolvedEntry[]): import('./types.mjs').PluginManifest & {
     state: string;
     error: string | null;
-    activationMs: number;
+    activationMs: number | null;
     unresolvedDependencies: import('./dependency-graph.mjs').UnresolvedEntry[];
     counters: PluginCounters;
 };

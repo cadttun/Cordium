@@ -249,7 +249,7 @@ export class MessageChannel {
     if (dispatchKey === undefined) return record.scopeLabel === null;  // 无 key ⇒ 只放行无 tag
     if (record.scopeLabel === null) return true;          // 无 tag 监听器：全局可见
     // 监听器的 tag 是派发 key 自身或其祖先 ⇒ 放行
-    return ancestors.has(record.scopeLabel);
+    return ancestors !== null && ancestors.has(record.scopeLabel);
   }
 
   // ── 作用域层级（已抽成内部类 ScopeTree，这里只委托；签名与语义不变）──

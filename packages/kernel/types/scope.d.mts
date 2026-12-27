@@ -92,5 +92,5 @@ export declare class EffectScope {
      */
     dispose(releaseKey: symbol | null, options?: {
         timeoutMs?: number;
-    } | null): any;
+    } | null): Promise<void>;
 }

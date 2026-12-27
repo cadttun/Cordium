@@ -159,34 +159,6 @@ Manifest 诊断的留存上限。
   ⚠️ entry.stack（error 级自动抓的）是【记日志的这一行】的栈 —— 在内核里；出错位置看 details.at / details.stack。
 ```
 
-### §11 `recordManifestDiagnostic` 内
-
-```text
-★ severity 入口校验后【降级不抛】：非法值落回 'warn'。
-  此前 `String(severity || 'warn')` 不校验 ⇒ 非法值让下面的 `this.log` 抛 invalid_argument，
-  而那时条目【已入快照】⇒ 既记了又抛（半成品状态），且诊断路径不该能打断 registerPlugin。
-  口径同 onListenerOverflow / onScopeConflict：**诊断只上报，绝不抛**。
-```
-
-### §12 `recordManifestDiagnostic` 内
-
-```text
-★ 有界：满则丢【最旧】的一条，并**记账**。
-  为什么丢最旧而不是最新：与审计/错误缓冲同款（新证据更有诊断价值）。
-  为什么必须记账：静默丢弃 = 把「没有记录」变成「没有发生」——
-  正是本项目在 log() 里明确反对的那种失效（见 maxManifestDiagnostics 的注释）。
-```
-
-### §13 `recordManifestDiagnostic` 内
-
-```text
-★ 措辞刻意【不写死 "Manifest"】：本方法现已被三个层次共用
-  （`kernel` / `plugin` 两套 manifest schema + `service-contract` 契约字段）。
-  `path` 就是「哪一层」，`pluginId` 是【归属槽】（manifest 填插件 ID、契约填服务名）。
-  ★ 不改方法名：它是跨包契约（插件加载器的诊断 sink → 上层应用 → host），
-    改名的成本远大于「名字略窄」的收益 —— 按最小精准原则只订正措辞。
-```
-
 ## 宿主声明：服务契约 / 权限词表
 
 ### §14 `declareServiceContract` 内

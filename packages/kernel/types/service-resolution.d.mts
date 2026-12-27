@@ -1,6 +1,6 @@
 export type ServiceContract = {
     access: string;
-    requiredPermission?: string;
+    requiredPermission?: string | null;
     providers: Map<string, any>;
     providerEpochs: Map<string, number>;
     scopedProviders: Map<string | symbol, Map<string, any>>;
@@ -18,7 +18,7 @@ export type CallerRecord = {
     state: string;
 };
 /**
- * @typedef {{ access: string, requiredPermission?: string, providers: Map<string, any>, providerEpochs: Map<string, number>, scopedProviders: Map<string | symbol, Map<string, any>> }} ServiceContract
+ * @typedef {{ access: string, requiredPermission?: string | null, providers: Map<string, any>, providerEpochs: Map<string, number>, scopedProviders: Map<string | symbol, Map<string, any>> }} ServiceContract
  * @typedef {{ providerId: string, impl: any, epoch: number, slotKey: string | symbol | null }} ResolvedProvider
  * @typedef {{ manifest: { dependencies: Record<string, string> }, state: string }} CallerRecord
  */

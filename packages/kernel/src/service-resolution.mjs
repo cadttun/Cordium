@@ -15,7 +15,7 @@ import { ServiceAccess } from './types.mjs';
 import { hasRunActivate } from './service-handle.mjs';
 
 /**
- * @typedef {{ access: string, requiredPermission?: string, providers: Map<string, any>, providerEpochs: Map<string, number>, scopedProviders: Map<string | symbol, Map<string, any>> }} ServiceContract
+ * @typedef {{ access: string, requiredPermission?: string | null, providers: Map<string, any>, providerEpochs: Map<string, number>, scopedProviders: Map<string | symbol, Map<string, any>> }} ServiceContract
  * @typedef {{ providerId: string, impl: any, epoch: number, slotKey: string | symbol | null }} ResolvedProvider
  * @typedef {{ manifest: { dependencies: Record<string, string> }, state: string }} CallerRecord
  */
